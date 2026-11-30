@@ -16,9 +16,10 @@ from ecefast.core.config import load_config
 from ecefast.core.steps import PipelineError
 from ecefast.core.workspace import Context
 from ecefast.periods.present import pipeline
-from synthetic import RUNOFF_MAPS_DELIVERING, write_input_tree
+from synthetic import RUNOFF_MAPS_DELIVERING, needs_cdo_2_6, write_input_tree
 
-pytestmark = pytest.mark.integration
+# the configuration has no data_version: the runs are of the default one, which needs CDO 2.6 (run_period checks it)
+pytestmark = [pytest.mark.integration, pytest.mark.data_v2, needs_cdo_2_6]
 
 STEPS = ["stage", "rnfm"]
 

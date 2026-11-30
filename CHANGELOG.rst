@@ -15,6 +15,17 @@ Unreleased
 Added
 ~~~~~
 
+- ``data_version: v2.1``, with CDO 2.6.x: v2 with open straits behind the fixed sills. Rule 1 of the geography rules
+  (``open_corner_contacts``) joins two water bodies that touch at a corner by opening a land cell; in v2 that cell is
+  at ``minimum_depth``, and in the present day it lies behind the Gibraltar and the Bab-el-Mandeb sill, so the
+  Mediterranean and the Red Sea exchanged water with the ocean through 30 m only. In v2.1 the cell is as deep as the
+  mean of the ocean cells beside it (``deep_corners`` of the bathymetry processors), and ``check_sills`` also
+  requires each sill to be the shallowest point of its route. v2 is unchanged (#?).
+- ``scripts/patch_nemo_restart.py OLD_DOMAIN NEW_DOMAIN RESTART_IN RESTART_OUT``: makes a NEMO restart written on
+  one domain usable on a domain that is deeper in some cells (v2 to v2.1). The levels that only the new domain has
+  get the mean of their wet side neighbours for temperature, salinity, density and the vertical mixing fields, and
+  the reference state of the heat and salt budget diagnostics is made consistent; velocities stay at zero. It
+  refuses a domain that loses water or changes the land-sea mask (#?).
 - Present-day ``rnfm`` step (``present.rnfm``): moves the runoff-mapper arrival and calving points of the basins
   whose water does not reach NEMO through the OASIS bilinear weights of an EC-Earth run
   (``present.rnfm.weights_dir``). The fraction a basin delivers is the area-weighted mean transfer factor of its
@@ -139,6 +150,8 @@ Added
 Changed
 ~~~~~~~
 
+- ``data_version`` defaults to ``v2.1`` (CDO 2.6.x, as v2). A configuration without ``data_version`` now makes v2.1
+  data; set ``data_version: v2`` to reproduce the present-day domain of the runs made before it (#?).
 - ``data_version`` defaults to ``v2``, which needs CDO 2.6.x (on Atos ``module load cdo/2.6.5``). A configuration
   without ``data_version`` now makes v2 data; set ``data_version: v1`` (and CDO 2.5.x) to reproduce the data of the
   existing experiments. The templates describe both (#59).
@@ -368,6 +381,12 @@ Removed
 Output
 ~~~~~~
 
+- ``nemo/domain/PALEORCA2/domain_cfg.nc`` of the present-day tree, with ``data_version: v2.1``: three columns
+  differ from v2 (``bottom_level``, ``bathy_metry`` and the ``e3*_0`` thicknesses of the columns and their faces).
+  The corner cell behind Gibraltar (2W, 37.2N) goes from 3 levels / 30 m to 23 levels / 1437 m, the one behind
+  Bab-el-Mandeb (42E, 12.1N) from 3 levels / 30 m to 17 levels / 222 m, and the strait cell south of the Gibraltar
+  corner gains one level (873 m to 903 m). The land-sea mask, ``maskutil.nc`` and ``subbasins.nc`` do not change,
+  and neither does the Eocene tree.
 - ``runoff-mapper/runoff_maps.nc`` of the present-day tree, with a ``present.rnfm`` section: new arrival and calving
   points for the basins that lost their water on PALEORCA2. With the AA01 weights (present-v2 domain) and the
   default ``max_error``, 10 basins each for runoff and calving: Caspian/Volga (25) to the eastern Mediterranean,

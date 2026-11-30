@@ -23,7 +23,7 @@ Eocene starts from its tree:
 What a run needs on Atos:
 
 - **CDO**, outside the environment, in the series of the data version (:ref:`data-version`):
-  ``module load cdo/2.6.5`` for ``data_version: v2`` (the default), ``module load cdo/2.5.3`` for
+  ``module load cdo/2.6.5`` for ``data_version: v2.1`` (the default) and ``v2``, ``module load cdo/2.5.3`` for
   ``data_version: v1``.
   The run stops with any other CDO, see :ref:`data-version`.
 - **An EC-Earth4 build**: its source tree, holding ``nemo-4.2/tools`` (``maketools``,
@@ -54,7 +54,7 @@ What a run needs on Atos:
 Set the paths marked ``/path/to/...``: ``machine.tmpdir`` (intermediate files),
 ``machine.atos.ecearth4_sources``, ``grids.nemo.coords_ori``, ``present.input`` (the ECE4-DATA
 tree), ``present.output``, ``eocene.herold`` and ``eocene.output``. Leave the rest as it is: the
-template makes ``data_version: v2`` (the default, :ref:`bathymetry-v2`); set ``data_version: v1``
+template makes ``data_version: v2.1`` (the default, :ref:`bathymetry-v2`); set ``data_version: v1``
 (and load CDO 2.5.3) to reproduce the data of the existing experiments. The steps of every component are
 listed in full; set one to ``false`` to skip it. :doc:`configuration` describes every key.
 
@@ -66,7 +66,7 @@ On an interactive node (``ecinteractive``) or in a batch job, not on a login nod
 .. code-block:: bash
 
    conda activate ecefast
-   module load cdo/2.6.5          # data_version v2 (the default); v1: module load cdo/2.5.3
+   module load cdo/2.6.5          # data_version v2.1 (the default); v1: module load cdo/2.5.3
 
    ecefast present run -c configs/atos.yml --dry-run   # check every input, show the plan, write nothing
    ecefast present run -c configs/atos.yml

@@ -1,4 +1,4 @@
-"""Rule-based geography of a NEMO land-sea mask (data version v2).
+"""Rule-based geography of a NEMO land-sea mask (data versions v2 and v2.1).
 
 The rules replace the hand-made strait corrections of v1. They act on a boolean ocean mask on a NEMO grid and
 see two cells as connected only when they share a side: the velocity points of the C grid lie on the cell sides,
@@ -7,7 +7,8 @@ so water does not flow through a corner. The grid is periodic east-west, and its
 
 :func:`apply_rules` runs them in this order:
 
-1. :func:`open_corner_contacts`: two water bodies that touch only at a corner are joined;
+1. :func:`open_corner_contacts`: two water bodies that touch only at a corner are joined (the cell opened is at
+   the minimum depth in v2, as deep as the mean of the ocean cells beside it in v2.1);
 2. :func:`remove_closed_seas`: water not connected to the main ocean becomes land;
 3. :func:`remove_inlets`: one-cell-wide dead ends become land;
 4. :func:`remove_isolated_islands`: one-cell islands with no land around them become ocean.
@@ -193,15 +194,27 @@ def is_only_link(ocean: np.ndarray, cells: np.ndarray, edges: Edges) -> bool:
 
 
 def open_corner_contacts(
-    ocean: np.ndarray, depth: np.ndarray, fraction: np.ndarray, minimum_depth: float, jperio: int, edges: Edges
+    ocean: np.ndarray,
+    depth: np.ndarray,
+    fraction: np.ndarray,
+    minimum_depth: float,
+    jperio: int,
+    edges: Edges,
+    deep_corners: bool = False,
 ) -> list[tuple[int, int]]:
     """Rule 1: join two water bodies that touch only at a corner. Changes ``ocean`` and ``depth`` in place.
 
     Where two ocean cells touch only at a corner (both cells between them are land) and belong to different water
-    bodies, the land cell between them with the larger ocean fraction becomes ocean at ``minimum_depth``. A corner
-    between cells of the same water body is left alone: opening it would only cut a land bridge, such as a
-    peninsula. The water bodies are recomputed after each opening, so a corner joined meanwhile through another
-    one stays closed. Corners across the north fold are not searched.
+    bodies, the land cell between them with the larger ocean fraction becomes ocean. A corner between cells of the
+    same water body is left alone: opening it would only cut a land bridge, such as a peninsula. The water bodies
+    are recomputed after each opening, so a corner joined meanwhile through another one stays closed. Corners
+    across the north fold are not searched.
+
+    The opened cell is ``minimum_depth`` deep (data version v2), or with ``deep_corners`` as deep as the mean of the
+    ocean cells beside it (v2.1). At ``minimum_depth`` the cell is a sill of its own: the Mediterranean and the Red
+    Sea of the present day were joined to the ocean through 30 m of water, behind their fixed sills. Water crosses
+    a cell side down to the shallower of the two cells, so the mean never makes the passage deeper than the
+    shallower neighbour.
 
     Returns
     -------
@@ -221,7 +234,12 @@ def open_corner_contacts(
                 if labels[j, i] == labels[j + 1, i2]:
                     continue
                 cell = a if fraction[a] >= fraction[b] else b
-                set_cell(ocean, depth, cell, minimum_depth, jperio)
+                value = minimum_depth
+                if deep_corners:
+                    here = np.zeros_like(ocean)
+                    here[cell] = True
+                    value = max(float(depth[side_neighbours(here, edges) & ocean].mean()), minimum_depth)
+                set_cell(ocean, depth, cell, value, jperio)
                 labels = label_bodies(ocean, edges)
                 opened.append(cell)
     return opened
@@ -349,13 +367,20 @@ def open_sills(
     return cells
 
 
-def check_sills(ocean: np.ndarray, cells: dict[str, tuple[int, int]], edges: Edges) -> None:
+def check_sills(
+    ocean: np.ndarray, cells: dict[str, tuple[int, int]], edges: Edges, depth: np.ndarray | None = None
+) -> None:
     """Check that each sill cell is ocean and the only link between two basins, so the sill depth controls the flow.
+
+    With ``depth`` (data version v2.1) the sill must also be the shallowest point of its route: on each side, the
+    water that is at least as deep as the sill and touches the sill cell must be the largest such part of that
+    basin. It is not when the basin is reached only through a shallower cell, such as a corner cell opened at the
+    minimum depth behind the sill.
 
     Raises
     ------
     ValueError
-        If a sill cell is land, or water can flow around it.
+        If a sill cell is land, water can flow around it, or (with ``depth``) a shallower cell lies behind it.
     """
     for name, cell in cells.items():
         if not ocean[cell]:
@@ -368,6 +393,20 @@ def check_sills(ocean: np.ndarray, cells: dict[str, tuple[int, int]], edges: Edg
                 "control the flow: water flows around it (the strait is wider than one cell there, or a geography "
                 "rule opened another path). Check the sill position against the bathymetry"
             )
+        if depth is None:
+            continue
+        deep = ocean & (depth >= depth[cell]) & ~here
+        basins = label_bodies(ocean & ~here, edges)
+        beside = side_neighbours(here, edges) & ocean & ~here
+        for basin in np.unique(basins[beside]):
+            parts = label_bodies(deep & (basins == basin), edges)
+            sizes = np.bincount(parts[parts >= 0])
+            reached = np.unique(parts[beside & (parts >= 0)])
+            if reached.size == 0 or sizes[reached].max() < sizes.max():
+                raise ValueError(
+                    f"Sill {name}: cell {cell} is {depth[cell]:.0f} m deep, but one of the basins it joins is "
+                    "reached only through shallower water behind it, so the sill depth does not control the flow"
+                )
 
 
 def apply_rules(
@@ -379,6 +418,7 @@ def apply_rules(
     lon: np.ndarray | None = None,
     lat: np.ndarray | None = None,
     sills: dict[str, tuple[float, float, float]] | None = None,
+    deep_corners: bool = False,
 ) -> RulesReport:
     """Open the sills, then apply the four rules in order. Changes ``ocean`` and ``depth`` in place.
 
@@ -391,13 +431,17 @@ def apply_rules(
     fraction : numpy.ndarray
         Ocean fraction of each cell, used by rule 1 to pick the cell to open.
     minimum_depth : float
-        Depth of the cells opened by rule 1 (m).
+        Depth of the cells opened by rule 1 (m), and their smallest depth with ``deep_corners``.
     jperio : int
         North fold of the grid (4 or 6).
     lon, lat : numpy.ndarray, optional
         Cell centres, needed with ``sills``.
     sills : dict, optional
         Straits with a fixed sill depth, see :func:`open_sills`.
+    deep_corners : bool
+        Data version v2.1: the cells opened by rule 1 are as deep as the mean of the ocean cells beside them
+        (:func:`open_corner_contacts`), and each sill must be the shallowest point of its route
+        (:func:`check_sills`).
 
     Returns
     -------
@@ -416,11 +460,11 @@ def apply_rules(
         if twin is not None:
             keep[twin] = True
 
-    report.opened_corners = open_corner_contacts(ocean, depth, fraction, minimum_depth, jperio, edges)
+    report.opened_corners = open_corner_contacts(ocean, depth, fraction, minimum_depth, jperio, edges, deep_corners)
     report.closed_seas = remove_closed_seas(ocean, edges)
     report.removed_inlets = remove_inlets(ocean, jperio, edges, keep=keep)
     report.removed_islands = remove_isolated_islands(ocean, depth)
     depth[~ocean] = 0.0
     check_fold(ocean, jperio)
-    check_sills(ocean, sill_cells, edges)
+    check_sills(ocean, sill_cells, edges, depth if deep_corners else None)
     return report

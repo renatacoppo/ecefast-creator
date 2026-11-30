@@ -186,7 +186,7 @@ the docs.
 ## Scientific integrity
 
 - **Output must not change by accident.** Every refactor must reproduce the frozen baseline
-  (`BASELINE/`, data version v1: run with `data_version: v1`, as the default is v2), checked with
+  (`BASELINE/`, data version v1: run with `data_version: v1`, as the default is v2.1), checked with
   `scripts/compare_outputs.py`: same file
   list, NetCDF data variables equal within `rtol=1e-6` with the same names, order, dtypes and
   attributes, GRIB files identical in values, keys and message order (`grib_compare`);
@@ -207,15 +207,18 @@ the docs.
   floating-point rounding between DOMAINcfg builds, `VERTICAL_GRID_ATOL`). `EoceneNEMO` reads the
   present-day domain from the input tree on purpose; do not change which domain it reads. The
   check in `EoceneDomain` / `verify` is a hard error on a mismatch, never a warning.
-- **Data versions and CDO.** The config key `data_version` (default `v2`) names the data a run
+- **Data versions and CDO.** The config key `data_version` (default `v2.1`) names the data a run
   reproduces, and each version needs one CDO series (`DATA_VERSIONS` in `core/config.py`).
   `run_period` checks the CDO version before anything else, dry runs included, and raises a
   `PipelineError` on a mismatch; never turn this into a warning. `v1` needs **CDO 2.5.x**.
   `v2` (issue #58) needs **CDO 2.6.x**: its NEMO bathymetries come from the geography rules
   (`components/nemo/bathymetry/geography.py`) instead of manual corrections, and it rounds the
-  ocean fraction before the threshold (a cell at exactly 0.5 is ocean). A new version, its CDO and
+  ocean fraction before the threshold (a cell at exactly 0.5 is ocean). `v2.1` is v2 (CDO 2.6.x) with
+  the corner cells that the rules open as deep as the ocean beside them (`deep_corners`), not at the
+  minimum depth: in v2 such a cell lay behind the Gibraltar and the Bab-el-Mandeb sill and throttled
+  the Mediterranean and the Red Sea; only the present-day `domain_cfg.nc` differs. A new version, its CDO and
   its output changes need an agreed issue. CDO is not part of `environment.yaml`: on Atos
-  `module load cdo/2.6.5` (v2) or `cdo/2.5.3` (v1), elsewhere conda-forge `cdo=2.5` or `cdo=2.6` (Homebrew ships only the
+  `module load cdo/2.6.5` (v2, v2.1) or `cdo/2.5.3` (v1), elsewhere conda-forge `cdo=2.5` or `cdo=2.6` (Homebrew ships only the
   latest release); CI runs v1 with `cdo=2.5` and the `data_v2` tests with `cdo=2.6`. The v2
   baseline lives in `BASELINE/v2/<period>/`, next to the v1 one. Reason for v1: the land-sea
   mask of a NEMO bathymetry is the

@@ -14,8 +14,18 @@ import xarray as xr
 from ecefast.components.nemo.bathymetry import base
 from ecefast.components.nemo.bathymetry.base import BathymetryProcessor
 from ecefast.core.cdo import get_cdo
-from ecefast.periods.eocene.bathymetry import BATHYMETRIES as EOCENE, EoceneBathymetry, EoceneBathymetryV2
-from ecefast.periods.present.bathymetry import BATHYMETRIES as PRESENT, PresentDayBathymetry, PresentDayBathymetryV2
+from ecefast.periods.eocene.bathymetry import (
+    BATHYMETRIES as EOCENE,
+    EoceneBathymetry,
+    EoceneBathymetryV2,
+    EoceneBathymetryV21,
+)
+from ecefast.periods.present.bathymetry import (
+    BATHYMETRIES as PRESENT,
+    PresentDayBathymetry,
+    PresentDayBathymetryV2,
+    PresentDayBathymetryV21,
+)
 
 pytestmark = [pytest.mark.unit, pytest.mark.data_v2]
 
@@ -121,11 +131,14 @@ def test_rule_based_geography_needs_remapcon(tmp_path: Path) -> None:
 
 
 def test_processors_of_each_data_version() -> None:
-    assert PRESENT == {"v1": PresentDayBathymetry, "v2": PresentDayBathymetryV2}
-    assert EOCENE == {"v1": EoceneBathymetry, "v2": EoceneBathymetryV2}
-    for v1, v2 in (PRESENT.values(), EOCENE.values()):
+    assert PRESENT == {"v1": PresentDayBathymetry, "v2": PresentDayBathymetryV2, "v2.1": PresentDayBathymetryV21}
+    assert EOCENE == {"v1": EoceneBathymetry, "v2": EoceneBathymetryV2, "v2.1": EoceneBathymetryV21}
+    for v1, v2, v21 in (PRESENT.values(), EOCENE.values()):
         assert not v1.rule_based_geography and v2.rule_based_geography
         assert v2.remap_method == "remapcon" and v1.name == v2.name
+        # v2.1 is v2 with deep corner cells, and nothing else
+        assert issubclass(v21, v2) and v21.deep_corners and not v2.deep_corners and not v1.deep_corners
+        assert v21.sills == v2.sills and v21.name == v2.name
     # v2 has no manual corrections
     assert PresentDayBathymetryV2.postprocess is BathymetryProcessor.postprocess
     assert set(PresentDayBathymetryV2.sills) == {"Gibraltar", "Bab-el-Mandeb"}

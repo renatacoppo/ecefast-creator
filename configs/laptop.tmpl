@@ -11,10 +11,12 @@
 # Any string may refer to another value with a {section.key} placeholder, e.g. {present.input}.
 
 schema: 2                       # configuration schema version (required)
-# data_version: v2              # version of the generated data. v2 = NEMO bathymetries from geography rules
-                                # instead of manual corrections (issue #58); it needs CDO 2.6.x (on Atos: module
-                                # load cdo/2.6.5). v1 = the data of the existing experiments (PALEORCA2 domains of
-                                # ECE4-DATA-V3 / PALEORCA2-definitive); it needs CDO 2.5.x (module load cdo/2.5.3).
+# data_version: v2.1            # version of the generated data; every version but v1 needs CDO 2.6.x (on Atos:
+                                # module load cdo/2.6.5). v2.1 = NEMO bathymetries from geography rules instead of manual
+                                # corrections, with the straits behind the Gibraltar and Bab-el-Mandeb sills open at depth.
+                                # v2 = as v2.1, but those straits are 30 m deep (the present-day runs made before v2.1).
+                                # v1 = the data of the first experiments (PALEORCA2 domains of ECE4-DATA-V3 /
+                                # PALEORCA2-definitive); it needs CDO 2.5.x (module load cdo/2.5.3).
                                 # Another CDO moves land-sea mask cells of the NEMO bathymetries, so the run stops.
 
 machine:

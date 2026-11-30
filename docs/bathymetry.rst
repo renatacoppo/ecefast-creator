@@ -94,13 +94,18 @@ With ``data_version: v2`` (issue #58) the bathymetry has no manual corrections. 
    and coastal cells could be ocean in the mask with depth 0.
 2. **Sills.** The present day gives the straits whose sill sets the exchange of a marginal sea a
    fixed depth, as in ORCA2: Gibraltar 284 m, Bab-el-Mandeb 137 m (``PresentDayBathymetryV2.sills``,
-   by longitude and latitude). The sill cell must be the only link between the two basins.
+   by longitude and latitude). The sill cell must be the only link between the two basins. In
+   v2.1 it must also be the shallowest point of its route: no shallower cell behind it.
 3. **Geography rules**, in this order
    (:mod:`ecefast.components.nemo.bathymetry.geography`). Two cells are connected only through a
    side (the velocity points of the C grid), across the dateline and the north fold:
 
    - **open corner contacts**: two water bodies that touch only at a corner are joined, by the
-     land cell between them with the larger ocean fraction, at ``minimum_depth``. A corner inside
+     land cell between them with the larger ocean fraction. In v2 that cell is at
+     ``minimum_depth``; in v2.1 it is as deep as the mean of the ocean cells beside it, at least
+     ``minimum_depth``. Water crosses a cell side down to the shallower of the two cells, so the
+     passage is as deep as the shallower neighbour, and a sill in front of it keeps control of
+     the exchange (in v2 the 30 m cell behind Gibraltar and Bab-el-Mandeb did). A corner inside
      one water body (across a peninsula such as Italy) is left closed;
    - **no closed seas**: water not connected to the main ocean becomes land (Caspian, Black Sea,
      Great Lakes). It runs after the corner contacts, otherwise seas joined only at a corner, such

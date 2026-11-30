@@ -144,8 +144,20 @@ class PresentDayBathymetryV2(BathymetryProcessor):
     }
 
 
+class PresentDayBathymetryV21(PresentDayBathymetryV2):
+    """
+    Processor for the present-day bathymetry, data version v2.1.
+
+    As :class:`PresentDayBathymetryV2`, with corner cells as deep as the ocean beside them (``deep_corners``). In v2
+    the geography rules joined the Mediterranean and the Red Sea to the ocean through a corner cell at the minimum
+    depth, behind the Gibraltar and Bab-el-Mandeb sills, and that cell, not the sill, set their exchange.
+    """
+
+    deep_corners = True
+
+
 # the processor of each data version (data_version of the configuration)
-BATHYMETRIES = {"v1": PresentDayBathymetry, "v2": PresentDayBathymetryV2}
+BATHYMETRIES = {"v1": PresentDayBathymetry, "v2": PresentDayBathymetryV2, "v2.1": PresentDayBathymetryV21}
 
 
 # ======================================================================

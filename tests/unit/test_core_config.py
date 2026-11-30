@@ -48,7 +48,7 @@ def test_minimal_config_loads_with_defaults(tmp_path: Path) -> None:
     assert (oifs.name, oifs.startdate, oifs.climate_version) == ("TL63L31", "19900101", "climate.v020")
     assert (nemo.name, nemo.coords_ori, nemo.staggering) == ("PALEORCA2", None, "T")
     assert config.present is None and config.eocene is None
-    assert config.data_version == "v2"
+    assert config.data_version == "v2.1"
 
 
 def test_present_section_loads_with_defaults(tmp_path: Path) -> None:
@@ -126,14 +126,17 @@ def test_data_version_explicit(tmp_path: Path) -> None:
 def test_data_version_in_placeholder(tmp_path: Path) -> None:
     raw = minimal(tmp_path)
     raw["machine"]["tmpdir"] = str(tmp_path / "tmp-{data_version}")
-    assert load_config(write(tmp_path, raw)).machine.tmpdir == str(tmp_path / "tmp-v2")
+    assert load_config(write(tmp_path, raw)).machine.tmpdir == str(tmp_path / "tmp-v2.1")
 
 
-def test_data_version_v2(tmp_path: Path) -> None:
-    assert load_config(write(tmp_path, minimal(tmp_path) | {"data_version": "v2"})).data_version == "v2"
+@pytest.mark.parametrize("version", ["v2", "v2.1"])
+def test_data_version_v2(tmp_path: Path, version: str) -> None:
+    assert load_config(write(tmp_path, minimal(tmp_path) | {"data_version": version})).data_version == version
 
 
-@pytest.mark.parametrize("version, source_grid", [(None, "ORCA2"), ("v1", "eORCA1"), ("v2", "ORCA2")])
+@pytest.mark.parametrize(
+    "version, source_grid", [(None, "ORCA2"), ("v1", "eORCA1"), ("v2", "ORCA2"), ("v2.1", "ORCA2")]
+)
 def test_present_nemo_source_grid_default_by_data_version(tmp_path: Path, version, source_grid: str) -> None:
     """The present-day bathymetry comes from eORCA1 in v1 and from ORCA2 in v2, unless the file says otherwise."""
     raw = minimal(tmp_path) | {"present": present(tmp_path) | {"nemo": {"minimum_depth": 30}}}
@@ -160,7 +163,7 @@ def test_present_nemo_source_grid_in_placeholder(tmp_path: Path) -> None:
 @pytest.mark.parametrize(
     "value, match",
     [
-        ("v3", "'data_version' must be one of v1, v2, got 'v3'"),
+        ("v3", "'data_version' must be one of v1, v2, v2.1, got 'v3'"),
         (1, "'data_version' must be str, got 1"),
     ],
 )
@@ -459,7 +462,7 @@ def test_templates_load(tmp_path: Path, template: str) -> None:
     # on Atos the Eocene starts from the present-day tree of `ecefast present run`; on a laptop from ECE4-DATA
     start = config.present.output if template == "atos.tmpl" else config.present.input
     assert config.eocene.input == start
-    assert config.data_version == "v2" and config.present.nemo.source_grid == "ORCA2"
+    assert config.data_version == "v2.1" and config.present.nemo.source_grid == "ORCA2"
     # the shipped OIFS initial state (v1 and v2), not the generator; the steps are listed, all off
     assert vars(config.present.oifs.steps) == {"spectral": False, "gridpoint": False, "boundary": False}
     assert config.present.nemo.steps.sections == (template == "atos.tmpl")  # SECTIONS_DIADCT runs on Atos only

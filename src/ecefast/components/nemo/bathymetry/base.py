@@ -102,6 +102,10 @@ class BathymetryProcessor:
     rule_based_geography : bool
         Data version v2: conservative land-sea mask and ocean-mean depth, then the geography rules
         (:func:`.geography.apply_rules`); ``remap_method`` must be ``remapcon``, and there is no ``postprocess()``.
+    deep_corners : bool
+        Data version v2.1: a corner cell opened by the geography rules is as deep as the mean of the ocean cells
+        beside it, not ``minimum_depth``, and each sill must be the shallowest point of its route
+        (:func:`.geography.apply_rules`).
     sills : dict
         v2: straits with a fixed sill depth, name -> ``(lon, lat, depth in m)``; the cell nearest to ``(lon, lat)``
         gets the depth and must be the only link between two basins (:func:`.geography.check_sills`).
@@ -119,6 +123,7 @@ class BathymetryProcessor:
     regional_subbasins: bool = True
     transport_sections: bool = True
     rule_based_geography: bool = False
+    deep_corners: bool = False
     sills: ClassVar[dict[str, tuple[float, float, float]]] = {}
 
     def __init__(self, cfg, paths, grids, params, cdo):
@@ -320,6 +325,7 @@ class BathymetryProcessor:
             lon=result["lon"].values,
             lat=result["lat"].values,
             sills=self.sills,
+            deep_corners=self.deep_corners,
         )
         logger.info(
             "Geography rules: fold row made symmetric (%d cells), opened %d corner contacts, removed %d closed seas "
@@ -336,7 +342,7 @@ class BathymetryProcessor:
         result[var.name] = var.copy(data=depth.reshape(var.shape).astype(var.dtype))
         result.attrs["history"] = (
             f"{result.attrs.get('history', '')}\necefast: ocean-mean depth of the conservative remap, "
-            "geography rules and sills (data version v2)"
+            f"geography rules and sills (data version {'v2.1' if self.deep_corners else 'v2'})"
         ).strip()
         with atomic_write(output_file) as tmp:
             result.to_netcdf(tmp)

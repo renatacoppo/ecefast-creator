@@ -19,7 +19,7 @@ Layout
 .. code-block:: yaml
 
    schema: 2                  # format of this file
-   data_version: v2           # the data a run reproduces, and the CDO it needs
+   data_version: v2.1         # the data a run reproduces, and the CDO it needs
    machine: ...               # where the EC-Earth tools run, and the intermediate files
    grids: ...                 # the model resolution, shared by every period
    present: ...               # ecefast present run, ecefast <component> run
@@ -65,9 +65,10 @@ Top level
      - Version of the configuration format: ``2``.
    * - ``data_version``
      - str
-     - ``v2``
-     - Version of the generated data, and the CDO series it needs (below): ``v1`` or ``v2``.
-       Set ``v1`` to reproduce the data of the existing experiments.
+     - ``v2.1``
+     - Version of the generated data, and the CDO series it needs (below): ``v1``, ``v2`` or
+       ``v2.1``. Set ``v1`` to reproduce the data of the first experiments, ``v2`` that of the
+       present-day runs made before v2.1.
 
 .. _data-version:
 
@@ -97,6 +98,13 @@ is written to ``provenance.yml``.
        The ocean fraction is rounded before the 0.5 threshold, so cells at exactly 0.5 are ocean
        with any CDO; v2 still pins its CDO series, as every data version. The other components
        are those of v1.
+   * - ``v2.1``
+     - 2.6.x
+     - v2 with open straits behind the sills. In v2 the Mediterranean and the Red Sea are joined
+       to the ocean through one cell at ``minimum_depth`` (30 m), opened by the geography rules
+       at a corner behind the Gibraltar and Bab-el-Mandeb sills; in v2.1 such a cell is as deep
+       as the ocean beside it (see :ref:`bathymetry-v2`). Only the present-day ``domain_cfg.nc``
+       differs from v2, in three columns; the Eocene data is the same.
 
 Why CDO matters: the land-sea mask of a NEMO bathymetry is the ``remapcon`` ocean fraction
 thresholded at 0.5 (see :doc:`bathymetry`), and many PALEORCA2 cells have a fraction of exactly
@@ -106,10 +114,22 @@ compared with 2.5.x. ``REMAP_AREA_MIN`` does not change this.
 
 .. code-block:: bash
 
-   module load cdo/2.6.5                     # ECMWF Atos, data_version v2
+   module load cdo/2.6.5                     # ECMWF Atos, data_version v2 and v2.1
    module load cdo/2.5.3                     # ECMWF Atos, data_version v1
-   conda install -c conda-forge "cdo=2.6"    # elsewhere, data_version v2
+   conda install -c conda-forge "cdo=2.6"    # elsewhere, data_version v2 and v2.1
    conda install -c conda-forge "cdo=2.5"    # elsewhere, data_version v1
+
+A run started on the v2 present-day domain can continue on the v2.1 one: its NEMO restart has no
+water in the levels that v2.1 adds, and ``scripts/patch_nemo_restart.py`` fills them from the
+side neighbours (velocities stay at zero). The land-sea mask is the same, so the sea-ice and
+coupler restarts need nothing.
+
+.. code-block:: bash
+
+   python scripts/patch_nemo_restart.py \
+       /path/to/present-v2/nemo/domain/PALEORCA2/domain_cfg.nc \
+       /path/to/present-v2.1/nemo/domain/PALEORCA2/domain_cfg.nc \
+       EXP_00876576_restart.nc EXP_00876576_restart_v2.1.nc
 
 ``machine``
 -----------
@@ -220,7 +240,7 @@ Read by ``ecefast present run`` and ``ecefast <component> run``. Its final files
        ``nemo`` add theirs.
    * - ``present.nemo.source_grid``
      - str
-     - ``eORCA1`` (v1), ``ORCA2`` (v2)
+     - ``eORCA1`` (v1), ``ORCA2`` (v2, v2.1)
      - The present-day bathymetry: ``{input}/nemo/domain/<source_grid>/domain_cfg.nc``, which also
        holds its horizontal grid. In v1 it needs strait corrections for this grid; v2 uses the
        geography rules (see :doc:`bathymetry`). Example: ``source_grid: ORCA2``.

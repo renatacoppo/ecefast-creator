@@ -49,5 +49,15 @@ class EoceneBathymetryV2(EoceneBathymetry):
     rule_based_geography = True
 
 
+class EoceneBathymetryV21(EoceneBathymetryV2):
+    """Processor for the Herold et al. (2014) Eocene paleotopography, data version v2.1.
+
+    As :class:`EoceneBathymetryV2`, with corner cells as deep as the ocean beside them (``deep_corners``). The rules
+    open no corner in this bathymetry, so the data is that of v2.
+    """
+
+    deep_corners = True
+
+
 # the processor of each data version (data_version of the configuration)
-BATHYMETRIES = {"v1": EoceneBathymetry, "v2": EoceneBathymetryV2}
+BATHYMETRIES = {"v1": EoceneBathymetry, "v2": EoceneBathymetryV2, "v2.1": EoceneBathymetryV21}

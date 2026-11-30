@@ -31,6 +31,8 @@ BATHYMETRY_FILES = {
     ("eocene", "v2"): "bathymetry/PALEORCA2/HEROLD_bathy_metry_remapcon_to_PALEORCA2_T.nc",
     ("present", "v2"): "bathymetry/PALEORCA2/ORCA2_T_bathy_metry_remapcon_to_PALEORCA2_T.nc",
 }
+# v2.1 writes the files of v2
+BATHYMETRY_FILES |= {(period, "v2.1"): BATHYMETRY_FILES[period, "v2"] for period in ("eocene", "present")}
 
 
 def cdo_series() -> str | None:

@@ -1,4 +1,4 @@
-"""Unit tests of the rule-based geography of data version v2 (``components/nemo/bathymetry/geography.py``).
+"""Unit tests of the rule-based geography of data versions v2 and v2.1 (``components/nemo/bathymetry/geography.py``).
 
 Grids are drawn as text, north at the top: ``~`` ocean, ``#`` land. The top row is land unless a test is about
 the north fold, so the fold does not connect anything.
@@ -99,6 +99,46 @@ def test_corner_contact_between_two_bodies_is_opened() -> None:
     assert opened == [(3, 3)]
     assert ocean[3, 3] and depth[3, 3] == 30.0
     assert len(np.unique(g.label_bodies(ocean, g.side_edges(ocean.shape, g.T_PIVOT)))) == 2  # one body + land
+
+
+def corner_case() -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """A sea 1000 m deep north-east of an ocean 400 m deep: they touch at the corner of (2, 2) and (3, 3)."""
+    ocean = grid(
+        "########",
+        "#~~#####",
+        "#~~#####",
+        "###~~~~#",
+        "###~~~~#",
+        "########",
+    )
+    fraction = np.zeros(ocean.shape)
+    fraction[3, 3] = 0.4
+    depth = depth_of(ocean)
+    depth[1:3] = np.where(ocean[1:3], 400.0, 0.0)
+    return ocean, depth, fraction
+
+
+def test_deep_corner_takes_the_mean_depth_of_the_ocean_beside_it() -> None:
+    """Data version v2.1: the opened cell lies between a 400 m cell and a 1000 m cell."""
+    ocean, depth, fraction = corner_case()
+    edges = g.side_edges(ocean.shape, g.T_PIVOT)
+    assert g.open_corner_contacts(ocean, depth, fraction, 30.0, g.T_PIVOT, edges, deep_corners=True) == [(3, 3)]
+    assert ocean[3, 3] and depth[3, 3] == 700.0
+
+
+def test_shallow_corner_of_v2_is_at_the_minimum_depth() -> None:
+    ocean, depth, fraction = corner_case()
+    edges = g.side_edges(ocean.shape, g.T_PIVOT)
+    g.open_corner_contacts(ocean, depth, fraction, 30.0, g.T_PIVOT, edges)
+    assert depth[3, 3] == 30.0
+
+
+def test_deep_corner_is_never_shallower_than_the_minimum_depth() -> None:
+    ocean, depth, fraction = corner_case()
+    depth[ocean] = 10.0
+    edges = g.side_edges(ocean.shape, g.T_PIVOT)
+    g.open_corner_contacts(ocean, depth, fraction, 30.0, g.T_PIVOT, edges, deep_corners=True)
+    assert depth[3, 3] == 30.0
 
 
 def test_corner_contact_inside_one_body_is_left_closed() -> None:
@@ -331,6 +371,61 @@ def test_sill_must_be_the_only_link() -> None:
     )
     with pytest.raises(ValueError, match="not the only link"):
         g.check_sills(ocean, {"Strait": (1, 4)}, g.side_edges(ocean.shape, g.T_PIVOT))
+
+
+def sea_behind_a_corner() -> tuple[np.ndarray, np.ndarray, np.ndarray, dict]:
+    """An ocean in the west, a strait with a 284 m sill at (2, 4), and a sea that the strait touches at a corner.
+
+    As Gibraltar in PALEORCA2: the strait cells (2, 5) and (2, 6) end at land, and the sea starts one row north.
+    """
+    ocean = grid(
+        "###########",
+        "#######~~~#",
+        "#######~~~#",
+        "#~~~#~~####",
+        "#~~~#######",
+        "###########",
+    )
+    depth = depth_of(ocean)
+    depth[2, 5:7] = 800.0  # the strait, east of the sill
+    fraction = np.zeros(ocean.shape)
+    fraction[3, 6] = 0.4  # the land cell north of the strait end: opened by rule 1
+    lon, lat = lon_lat(ocean.shape)
+    return ocean, depth, fraction, {"lon": lon, "lat": lat, "sills": {"Strait": (4.0, 2.0, 284.0)}}
+
+
+def test_v2_leaves_a_shallow_corner_behind_the_sill() -> None:
+    """Data version v2: the corner cell is 30 m deep and no check sees that it, not the sill, controls the flow."""
+    ocean, depth, fraction, where = sea_behind_a_corner()
+    report = g.apply_rules(ocean, depth, fraction, 30.0, g.T_PIVOT, **where)
+    assert report.opened_corners == [(3, 6)]
+    assert depth[2, 4] == 284.0 and depth[3, 6] == 30.0
+
+
+def test_v21_makes_the_sill_the_shallowest_point_of_the_route() -> None:
+    """Data version v2.1: the corner cell is the mean of the strait (800 m) and the sea (1000 m)."""
+    ocean, depth, fraction, where = sea_behind_a_corner()
+    report = g.apply_rules(ocean, depth, fraction, 30.0, g.T_PIVOT, deep_corners=True, **where)
+    assert report.opened_corners == [(3, 6)]
+    assert depth[2, 4] == 284.0 and depth[3, 6] == 900.0
+
+
+def test_sill_check_with_depth_finds_shallower_water_behind_the_sill() -> None:
+    """The check of v2.1 on the domain of v2: the sea is reached only through the 30 m cell."""
+    ocean, depth, fraction, where = sea_behind_a_corner()
+    g.apply_rules(ocean, depth, fraction, 30.0, g.T_PIVOT, **where)
+    edges = g.side_edges(ocean.shape, g.T_PIVOT)
+    g.check_sills(ocean, {"Strait": (2, 4)}, edges)  # the check of v2 passes
+    with pytest.raises(ValueError, match="Sill Strait: cell .* is 284 m deep.*does not control the flow"):
+        g.check_sills(ocean, {"Strait": (2, 4)}, edges, depth)
+
+
+def test_sill_check_with_depth_allows_shallow_shelves() -> None:
+    """Shallow cells that are not on the route (a shelf of the sea) do not matter."""
+    ocean, depth, fraction, where = sea_behind_a_corner()
+    g.apply_rules(ocean, depth, fraction, 30.0, g.T_PIVOT, deep_corners=True, **where)
+    depth[4, 9] = 50.0
+    g.check_sills(ocean, {"Strait": (2, 4)}, g.side_edges(ocean.shape, g.T_PIVOT), depth)
 
 
 def test_sill_cell_that_became_land() -> None:

@@ -33,11 +33,13 @@ TEMPLATE = "configs/laptop.tmpl"
 # ECE4-DATA-V3 and PALEORCA2-definitive), made with CDO 2.5.0; 2.5.1 and 2.5.3 reproduce it, 2.6.x does not.
 # v2 (issue #58): conservative mask and depth with rule-based geography instead of manual corrections; it rounds the
 # ocean fraction before the threshold, so a cell at exactly 0.5 is ocean.
-DATA_VERSIONS = {"v1": "2.5", "v2": "2.6"}
-DEFAULT_DATA_VERSION = "v2"
+# v2.1: v2 with the corner cells that the geography rules open as deep as the ocean beside them, not at the minimum
+# depth; it changes the present-day domain at Gibraltar and Bab-el-Mandeb only.
+DATA_VERSIONS = {"v1": "2.5", "v2": "2.6", "v2.1": "2.6"}
+DEFAULT_DATA_VERSION = "v2.1"
 # Default of present.nemo.source_grid in each data version: the NEMO domain of the input tree the present-day
 # bathymetry comes from (v1: eORCA1, remapped by nearest neighbour; v2: ORCA2, remapped conservatively)
-PRESENT_NEMO_SOURCE_GRIDS = {"v1": "eORCA1", "v2": "ORCA2"}
+PRESENT_NEMO_SOURCE_GRIDS = {"v1": "eORCA1", "v2": "ORCA2", "v2.1": "ORCA2"}
 
 
 class ConfigError(ValueError):
