@@ -1,4 +1,4 @@
-"""Rule-based geography of a NEMO land-sea mask (data versions v2 and v2.1).
+"""Rule-based geography of a NEMO land-sea mask (data versions v2, v2.1 and v2.2).
 
 The rules replace the hand-made strait corrections of v1. They act on a boolean ocean mask on a NEMO grid and
 see two cells as connected only when they share a side: the velocity points of the C grid lie on the cell sides,
@@ -11,7 +11,9 @@ so water does not flow through a corner. The grid is periodic east-west, and its
    the minimum depth in v2, as deep as the mean of the ocean cells beside it in v2.1);
 2. :func:`remove_closed_seas`: water not connected to the main ocean becomes land;
 3. :func:`remove_inlets`: one-cell-wide dead ends become land;
-4. :func:`remove_isolated_islands`: one-cell islands with no land around them become ocean.
+4. :func:`remove_isolated_islands`: one-cell islands with no land around them become ocean;
+5. :func:`preserve_sills` (v2.2, straits listed by the bathymetry processor): a strait is not shallower on the
+   target grid than on the source grid. It changes depths only, never the mask.
 
 Corner contacts are opened before closed seas are removed: in a remapped mask, seas such as the Mediterranean or
 the Baltic often touch the ocean only at a corner, and would otherwise be removed.
@@ -24,6 +26,7 @@ row symmetric first (:func:`symmetrize_fold`, left half wins) and every rule cha
 DOMAINcfg finds nothing to change.
 """
 
+import heapq
 import logging
 from dataclasses import dataclass, field
 
@@ -38,6 +41,13 @@ T_PIVOT, F_PIVOT = 4, 6
 
 Edges = tuple[np.ndarray, np.ndarray]
 
+# Rule 5: the ends of a strait route are the ocean cells nearest to its two points that are at least this deep (m),
+# so the route starts in the open basin and not on a shelf cell next to the point ('wetmin' of the sill
+# measurement of the v2.2 plan, sill.py)
+ROUTE_END_MIN_DEPTH = 200.0
+# Rule 5: at most this many cells are deepened per strait (the PALEORCA2 straits need two each)
+MAX_SILL_STEPS = 20
+
 
 @dataclass
 class RulesReport:
@@ -48,6 +58,8 @@ class RulesReport:
     removed_inlets: int = 0
     removed_islands: list[tuple[int, int]] = field(default_factory=list)
     fold_cells: int = 0  # cells of the right half of the fold row changed to match the left half
+    # rule 5: (strait, cell, depth before, depth after) of each cell deepened
+    deepened_sills: list[tuple[str, tuple[int, int], float, float]] = field(default_factory=list)
 
 
 def side_edges(shape: tuple[int, int], jperio: int) -> Edges:
@@ -320,11 +332,23 @@ def remove_isolated_islands(ocean: np.ndarray, depth: np.ndarray) -> list[tuple[
     return islands
 
 
-def nearest_cell(lon: np.ndarray, lat: np.ndarray, point: tuple[float, float]) -> tuple[int, int]:
-    """The cell whose centre is nearest to ``point`` = ``(lon, lat)`` in degrees."""
+def nearest_cell(
+    lon: np.ndarray, lat: np.ndarray, point: tuple[float, float], cells: np.ndarray | None = None
+) -> tuple[int, int]:
+    """The cell whose centre is nearest to ``point`` = ``(lon, lat)`` in degrees, among ``cells`` if given.
+
+    Raises
+    ------
+    ValueError
+        If ``cells`` is given and holds no cell.
+    """
     lon0, lat0 = point
     dlon = (lon - lon0 + 180) % 360 - 180
     distance = np.hypot(dlon * np.cos(np.deg2rad(lat0)), lat - lat0)
+    if cells is not None:
+        if not cells.any():
+            raise ValueError(f"no cell to choose from near {point}")
+        distance = np.where(cells, distance, np.inf)
     j, i = np.unravel_index(np.argmin(distance), lon.shape)
     return int(j), int(i)
 
@@ -409,6 +433,215 @@ def check_sills(
                 )
 
 
+def deepest_route(
+    depth: np.ndarray,
+    ocean: np.ndarray,
+    start: tuple[int, int],
+    end: tuple[int, int],
+    allowed: np.ndarray,
+    edges: Edges,
+) -> tuple[float | None, tuple[tuple[int, int], tuple[int, int]] | None]:
+    """The deepest connected route between two cells, and its bottleneck (widest-path search).
+
+    Water moves between cells that share a side (``edges``); the depth of a side is the shallower of its two
+    cells, as with partial steps, where the depth of a velocity point is the smaller of the two columns. The depth
+    of a route is that of its shallowest side, and the route found is the one whose shallowest side is deepest.
+
+    Parameters
+    ----------
+    depth : numpy.ndarray
+        Depth (m, positive), 0 on land.
+    ocean : numpy.ndarray of bool
+        Ocean mask.
+    start, end : tuple of int
+        The two cells ``(j, i)``.
+    allowed : numpy.ndarray of bool
+        Cells the route may use (the box of a strait).
+    edges : tuple of numpy.ndarray
+        Side neighbours of the grid (:func:`side_edges`).
+
+    Returns
+    -------
+    float or None
+        Depth of the route (the sill), or None if no route joins the two cells.
+    tuple or None
+        The two cells of the shallowest side of the route: the one nearer to ``end`` first. If several sides are
+        equally shallow, the one nearest to ``end``. None if there is no route.
+    """
+    shape = depth.shape
+    usable = (ocean & allowed).ravel()
+    d = depth.ravel().astype(np.float64)
+    first, second = edges
+    keep = usable[first] & usable[second]
+    src = np.concatenate([first[keep], second[keep]])
+    dst = np.concatenate([second[keep], first[keep]])
+    order = np.argsort(src, kind="stable")
+    src, dst = src[order], dst[order]
+    pointer = np.searchsorted(src, np.arange(d.size + 1))
+
+    a, b = np.ravel_multi_index(start, shape), np.ravel_multi_index(end, shape)
+    if not (usable[a] and usable[b]):
+        return None, None
+    best = np.full(d.size, -np.inf)
+    previous = np.full(d.size, -1)
+    best[a] = d[a]
+    heap = [(-d[a], a)]
+    while heap:
+        width, cell = heapq.heappop(heap)
+        width = -width
+        if cell == b:
+            break
+        if width < best[cell]:
+            continue
+        for k in range(pointer[cell], pointer[cell + 1]):
+            other = dst[k]
+            through = min(width, d[cell], d[other])
+            if through > best[other]:
+                best[other] = through
+                previous[other] = cell
+                heapq.heappush(heap, (-through, other))
+    if best[b] == -np.inf:
+        return None, None
+
+    bottleneck, side = np.inf, None
+    cell = b
+    while previous[cell] >= 0:
+        before = previous[cell]
+        if min(d[cell], d[before]) < bottleneck:
+            bottleneck = min(d[cell], d[before])
+            side = (np.unravel_index(cell, shape), np.unravel_index(before, shape))
+        cell = before
+    side = tuple((int(j), int(i)) for j, i in side) if side is not None else None
+    return float(best[b]), side
+
+
+def strait_cells(lon: np.ndarray, lat: np.ndarray, strait: dict) -> np.ndarray:
+    """Cells inside the box of a strait and outside its ``exclude`` boxes.
+
+    Parameters
+    ----------
+    lon, lat : numpy.ndarray
+        Cell centres (degrees; longitudes in any range).
+    strait : dict
+        ``box`` = ``(lon0, lon1, lat0, lat1)``, borders included, and optional ``exclude`` = list of boxes in the
+        same form, borders not included. Longitudes from -180 to 180, ``lon0 <= lon1``.
+
+    Returns
+    -------
+    numpy.ndarray of bool
+        The cells a route of the strait may use.
+    """
+    lon = (lon + 180) % 360 - 180
+
+    def inside(box: tuple[float, float, float, float], strict: bool) -> np.ndarray:
+        lon0, lon1, lat0, lat1 = box
+        if strict:
+            return (lon > lon0) & (lon < lon1) & (lat > lat0) & (lat < lat1)
+        return (lon >= lon0) & (lon <= lon1) & (lat >= lat0) & (lat <= lat1)
+
+    cells = inside(strait["box"], strict=False)
+    for box in strait.get("exclude", []):
+        cells &= ~inside(box, strict=True)
+    return cells
+
+
+def route_ends(
+    depth: np.ndarray, ocean: np.ndarray, lon: np.ndarray, lat: np.ndarray, strait: dict, allowed: np.ndarray
+) -> tuple[tuple[int, int], tuple[int, int]]:
+    """The two end cells of a strait route: the ocean cells of the box nearest to its points ``from`` and ``to``
+    that are at least :data:`ROUTE_END_MIN_DEPTH` deep."""
+    cells = ocean & allowed & (depth >= ROUTE_END_MIN_DEPTH)
+    return nearest_cell(lon, lat, strait["from"], cells), nearest_cell(lon, lat, strait["to"], cells)
+
+
+def preserve_sills(
+    ocean: np.ndarray,
+    depth: np.ndarray,
+    lon: np.ndarray,
+    lat: np.ndarray,
+    source_ocean: np.ndarray,
+    source_depth: np.ndarray,
+    source_lon: np.ndarray,
+    source_lat: np.ndarray,
+    overflow_sills: dict[str, dict],
+    edges: Edges,
+    source_edges: Edges,
+) -> list[tuple[str, tuple[int, int], float, float]]:
+    """Rule 5: a listed strait is not shallower on the target grid than on the source grid. Changes ``depth`` in
+    place, never ``ocean``.
+
+    For each strait, the deepest route between its two points inside its box (:func:`deepest_route`) is found on
+    the source grid: its depth is the source sill. Then, on the target grid, while the same route is shallower
+    than the source sill, the shallower cell of its shallowest side is deepened to the source sill. This deepens the
+    fewest cells that make the route as deep as the source; a strait that is already deep enough is left alone.
+
+    The search uses the side neighbours of ``edges`` and ``source_edges``, with the east-west period and the north
+    fold; a deepened cell on the fold row would not get its twin changed, but no listed strait reaches that row.
+
+    Parameters
+    ----------
+    ocean, depth : numpy.ndarray
+        Target mask and depth (m, positive, 0 on land), after rules 1-4.
+    lon, lat : numpy.ndarray
+        Target cell centres (degrees).
+    source_ocean, source_depth, source_lon, source_lat : numpy.ndarray
+        The same on the source grid.
+    overflow_sills : dict
+        Strait name -> ``{"from": (lon, lat), "to": (lon, lat), "box": (lon0, lon1, lat0, lat1), "exclude": [...]}``
+        (``exclude`` optional): a point in each basin, and the boxes that confine the route (:func:`strait_cells`).
+    edges, source_edges : tuple of numpy.ndarray
+        Side neighbours of the target and source grids (:func:`side_edges`).
+
+    Returns
+    -------
+    list of tuple
+        ``(strait, cell, depth before, depth after)`` of each cell deepened.
+
+    Raises
+    ------
+    ValueError
+        Naming the strait, if a grid has no route between its points, or the target route is not as deep as the
+        source after :data:`MAX_SILL_STEPS` cells.
+    """
+    deepened = []
+    for name, strait in overflow_sills.items():
+        allowed = strait_cells(source_lon, source_lat, strait)
+        start, end = route_ends(source_depth, source_ocean, source_lon, source_lat, strait, allowed)
+        source_sill, _ = deepest_route(source_depth, source_ocean, start, end, allowed, source_edges)
+        if source_sill is None:
+            raise ValueError(f"Strait {name}: no route between its points on the source grid")
+
+        allowed = strait_cells(lon, lat, strait)
+        start, end = route_ends(depth, ocean, lon, lat, strait, allowed)
+        before = None
+        for step in range(MAX_SILL_STEPS + 1):
+            sill, side = deepest_route(depth, ocean, start, end, allowed, edges)
+            if sill is None:
+                raise ValueError(f"Strait {name}: no route between its points on the target grid")
+            before = sill if before is None else before
+            if sill >= source_sill:
+                break
+            if step == MAX_SILL_STEPS:
+                raise ValueError(
+                    f"Strait {name}: the target route is {sill:.0f} m deep after deepening {MAX_SILL_STEPS} cells, "
+                    f"the source sill is {source_sill:.0f} m"
+                )
+            near_end, other = side
+            cell = near_end if depth[near_end] <= depth[other] else other
+            deepened.append((name, cell, float(depth[cell]), float(source_sill)))
+            depth[cell] = source_sill
+        cells = [f"{cell} {d0:.0f}->{d1:.0f} m" for strait_name, cell, d0, d1 in deepened if strait_name == name]
+        logger.info(
+            "Sill %s: source %.0f m, target %.0f m -> %.0f m; cells deepened: %s",
+            name,
+            source_sill,
+            before,
+            sill,
+            ", ".join(cells) or "none",
+        )
+    return deepened
+
+
 def apply_rules(
     ocean: np.ndarray,
     depth: np.ndarray,
@@ -419,8 +652,14 @@ def apply_rules(
     lat: np.ndarray | None = None,
     sills: dict[str, tuple[float, float, float]] | None = None,
     deep_corners: bool = False,
+    overflow_sills: dict[str, dict] | None = None,
+    source_ocean: np.ndarray | None = None,
+    source_depth: np.ndarray | None = None,
+    source_lon: np.ndarray | None = None,
+    source_lat: np.ndarray | None = None,
+    source_jperio: int = T_PIVOT,
 ) -> RulesReport:
-    """Open the sills, then apply the four rules in order. Changes ``ocean`` and ``depth`` in place.
+    """Open the sills, then apply the rules in order. Changes ``ocean`` and ``depth`` in place.
 
     Parameters
     ----------
@@ -442,12 +681,29 @@ def apply_rules(
         Data version v2.1: the cells opened by rule 1 are as deep as the mean of the ocean cells beside them
         (:func:`open_corner_contacts`), and each sill must be the shallowest point of its route
         (:func:`check_sills`).
+    overflow_sills : dict, optional
+        Data version v2.2: straits that must be as deep as on the source grid (rule 5, :func:`preserve_sills`).
+    source_ocean, source_depth, source_lon, source_lat : numpy.ndarray, optional
+        The source bathymetry on its own grid (mask, depth in m with 0 on land, cell centres); needed, all of
+        them, with ``overflow_sills``.
+    source_jperio : int
+        North fold of the source grid (4: ORCA2).
 
     Returns
     -------
     RulesReport
         What the rules changed.
+
+    Raises
+    ------
+    ValueError
+        If ``overflow_sills`` is given without the source fields, or a rule fails.
     """
+    source = (source_ocean, source_depth, source_lon, source_lat)
+    if overflow_sills and any(field is None for field in source):
+        raise ValueError(
+            "overflow_sills need the source bathymetry: source_ocean, source_depth, source_lon, source_lat"
+        )
     edges = side_edges(ocean.shape, jperio)
     report = RulesReport()
     fraction = np.nan_to_num(fraction, nan=0.0)  # cells outside the source (e.g. south of ORCA2) have no fraction
@@ -465,6 +721,9 @@ def apply_rules(
     report.removed_inlets = remove_inlets(ocean, jperio, edges, keep=keep)
     report.removed_islands = remove_isolated_islands(ocean, depth)
     depth[~ocean] = 0.0
+    if overflow_sills:
+        source_edges = side_edges(source_ocean.shape, source_jperio)
+        report.deepened_sills = preserve_sills(ocean, depth, lon, lat, *source, overflow_sills, edges, source_edges)
     check_fold(ocean, jperio)
     check_sills(ocean, sill_cells, edges, depth if deep_corners else None)
     return report

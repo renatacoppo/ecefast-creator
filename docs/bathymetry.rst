@@ -111,7 +111,41 @@ With ``data_version: v2`` (issue #58) the bathymetry has no manual corrections. 
      Great Lakes). It runs after the corner contacts, otherwise seas joined only at a corner, such
      as the Mediterranean or the Baltic in the remapped mask, would be removed;
    - **no one-cell inlets**: one-cell-wide dead ends become land, in a single pass;
-   - **no isolated islands**: a land cell with no land among its eight neighbours becomes ocean.
+   - **no isolated islands**: a land cell with no land among its eight neighbours becomes ocean;
+   - **overflow sills as deep as in the source** (v2.2, the straits listed in
+     ``overflow_sills`` of the processor): the conservative remap averages a narrow channel with
+     the ridge around it, so an overflow sill comes out shallower than in the source. For each
+     listed strait, the deepest route between a point in each basin, inside a box that confines
+     it, is found on the source grid and on the target grid (water crosses a cell side down to the
+     shallower of the two cells). While the target route is shallower than the source one, the
+     shallower cell of its shallowest side is deepened to the source sill. The rule changes depths
+     only, never the mask, and leaves a strait that is already deep enough alone. The present day
+     lists three straits (``PresentDayBathymetryV22.overflow_sills``); the Eocene none, as the
+     Herold bathymetry is the source of its own domain.
+
+     .. list-table:: v2.2 on PALEORCA2, source ORCA2 (cells ``(j, i)``, 0-based, without halo)
+        :header-rows: 1
+        :widths: 30 12 12 46
+
+        * - Strait
+          - ORCA2
+          - v2.1
+          - cells deepened
+        * - Denmark Strait
+          - 600 m
+          - 469 m
+          - (152, 122) 469 -> 600 m, (152, 121) 591 -> 600 m
+        * - Greenland-Scotland Ridge
+          - 800 m
+          - 742 m
+          - (147, 128) 742 -> 800 m, (147, 129) 755 -> 800 m
+        * - Davis Strait
+          - 585 m
+          - 523 m
+          - (158, 108) 523 -> 585 m, (157, 108) 527 -> 585 m
+
+     ``ecefast present plot`` writes the sill depth of each listed strait on the output domain and
+     on each reference domain to ``summary.yml`` (``overflow_sills``).
 
 The result is ``<prefix>_bathy_metry_remapcon_to_PALEORCA2_T.nc``; the log lists what each rule
 changed. After DOMAINcfg, the domain must keep the land-sea mask of the bathymetry, every row
@@ -163,7 +197,8 @@ Three cases:
 **The present day from another source grid** (e.g. a new eORCA domain). If the source has the
 same variable and convention, no code is needed: set ``present.nemo.source_grid``. In v2 the
 geography rules apply to any source; check the result and whether the sills
-(``PresentDayBathymetryV2.sills``) still hold. In v1 add the corrections of the new combination to
+(``PresentDayBathymetryV2.sills``) still hold. Overflow sills (``overflow_sills``, v2.2) are
+measured on the new source, so they need no change unless a strait moves out of its box. In v1 add the corrections of the new combination to
 ``bathymetry_corrections.yaml`` (without them the step stops): find the cells with
 ``--nemo coordinates,bathymetry`` and the land-sea mask plot, edit, repeat.
 
@@ -186,6 +221,8 @@ instead of corrections:
        mask_type = "negative_elevation"       # or positive_depth; new conventions go in MASK_PRESETS
        remap_method = "remapcon"              # v2 rules: remapcon only; v1-style: remapbil, remapnn
        rule_based_geography = True            # conservative mask and depth, then the geography rules
+       overflow_sills = {}                    # straits kept as deep as in the source (rule 5), e.g.
+       # {"Gateway": {"from": (lon, lat), "to": (lon, lat), "box": (lon0, lon1, lat0, lat1)}}
        output_prefix = "MY_EOCENE"
        regional_subbasins = False             # the present-day basin polygons do not fit
        transport_sections = False             # the present-day sections do not fit

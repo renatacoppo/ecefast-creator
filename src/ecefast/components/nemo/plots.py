@@ -369,6 +369,26 @@ def domain_summary(domain: Domain, basins: np.ndarray, inlets: np.ndarray, class
     }
 
 
+def overflow_sill_depths(domain: Domain, overflow_sills: dict[str, dict]) -> dict[str, float | None]:
+    """Sill depth (m) of each strait of ``overflow_sills`` on a domain, for ``summary.yml``: the depth of the deepest
+    route between its points (:func:`.geography.deepest_route`, as rule 5 of v2.2 measures it), from the
+    ``bathy_metry`` of the domain, not the partial-step thicknesses of its velocity points. None if the domain has
+    no route, or no ocean cell deep enough for its ends."""
+    depth = np.nan_to_num(domain.depth.values, nan=0.0)
+    edges = geography.side_edges(depth.shape, domain.jperio)
+    sills = {}
+    for name, strait in overflow_sills.items():
+        allowed = geography.strait_cells(domain.lon, domain.lat, strait)
+        try:
+            start, end = geography.route_ends(depth, domain.ocean, domain.lon, domain.lat, strait, allowed)
+        except ValueError:
+            sills[name] = None
+            continue
+        sill, _ = geography.deepest_route(depth, domain.ocean, start, end, allowed, edges)
+        sills[name] = None if sill is None else round(sill, 1)
+    return sills
+
+
 def _renumber(numbers: np.ndarray) -> np.ndarray:
     """The same groups numbered 0, 1, ... without gaps, in the same order; -1 stays -1."""
     present = np.unique(numbers[numbers >= 0])

@@ -1,7 +1,7 @@
 """Self-test of scripts/patch_nemo_restart.py on a tiny synthetic domain and restart.
 
 The grid is 3 levels x 3 rows x 4 columns. In the old domain the cell (j, i) = (1, 1) has one level, in the new one
-three: two cells get water.
+three: two cells get water. The v2.2 cases add a partial bottom cell that gets thicker.
 """
 
 import sys
@@ -19,8 +19,11 @@ pytestmark = pytest.mark.unit
 THICKNESS = np.array([10.0, 20.0, 30.0])
 
 
-def write_domain(path: Path, levels: np.ndarray) -> Path:
+def write_domain(path: Path, levels: np.ndarray, bottom: float | None = None) -> Path:
+    """A domain with ``levels`` wet levels per column; ``bottom``: thickness of the last wet level of (1, 1)."""
     thickness = np.broadcast_to(THICKNESS[:, None, None], (3, *levels.shape)).copy()
+    if bottom is not None:
+        thickness[levels[1, 1] - 1, 1, 1] = bottom
     xr.Dataset(
         {"bottom_level": (("t", "y", "x"), levels[None]), "e3t_0": (("t", "z", "y", "x"), thickness[None])}
     ).to_netcdf(path)
@@ -138,3 +141,36 @@ def test_the_input_is_never_overwritten(files) -> None:
     old, new, restart, _ = files
     with pytest.raises(SystemExit):
         patch.main([str(old), str(new), str(restart), str(restart)])
+
+
+def test_v22_partial_cell_gets_thicker_and_a_level_is_added(tmp_path: Path) -> None:
+    """v2.1 -> v2.2: the old bottom cell (level 1, 12 m of a 20 m level) becomes a full cell, and level 2 is added."""
+    old = write_domain(tmp_path / "old.nc", levels(2), bottom=12.0)
+    new = write_domain(tmp_path / "new.nc", levels(3))
+    wet = patch.wet_levels(levels(2), 3)
+    restart = write_restart(tmp_path / "restart.nc", wet)
+    with xr.open_dataset(restart) as ds:  # the budget reference of the old run, with the 12 m cell
+        ds = ds.load()
+    ds["e3t_ini"].values[0, 1, 1, 1] = 12.0
+    ds["hc_loc_ini"].values[0, 1, 1, 1] = 12.0 * 11.0
+    ds.to_netcdf(restart)
+    out = tmp_path / "patched.nc"
+    assert patch.main([str(old), str(new), str(restart), str(out)]) == 0
+    with xr.open_dataset(out) as after:
+        # the thicker cell keeps its tracers, its budget reference is scaled by 20 / 12
+        assert after["tn"].values[0, 1, 1, 1] == 11.0
+        np.testing.assert_allclose(after["e3t_ini"].values[0, 1, 1, 1], 20.0)
+        np.testing.assert_allclose(after["hc_loc_ini"].values[0, 1, 1, 1], 20.0 * 11.0)
+        np.testing.assert_allclose(after["sc_loc_ini"].values[0, 1, 1, 1], 99.0 * 20.0 / 12.0)
+        # the new level is filled from its neighbours
+        np.testing.assert_allclose(after["tn"].values[0, 2, 1, 1], (10.0 + 12.0 + 11.0) / 3)
+        np.testing.assert_allclose(after["e3t_ini"].values[0, 2, 1, 1], THICKNESS[2])
+        assert "1 thicker cells" in after.attrs["history"]
+
+
+def test_a_thinner_cell_is_refused(tmp_path: Path, caplog) -> None:
+    old = write_domain(tmp_path / "old.nc", levels(2))
+    new = write_domain(tmp_path / "new.nc", levels(2), bottom=12.0)
+    restart = write_restart(tmp_path / "restart.nc", patch.wet_levels(levels(2), 3))
+    assert patch.main([str(old), str(new), str(restart), str(tmp_path / "out.nc")]) == 1
+    assert "thinner in the new domain" in caplog.text

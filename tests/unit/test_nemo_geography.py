@@ -1,4 +1,4 @@
-"""Unit tests of the rule-based geography of data versions v2 and v2.1 (``components/nemo/bathymetry/geography.py``).
+"""Unit tests of the rule-based geography of data versions v2, v2.1 and v2.2 (``components/nemo/bathymetry/geography.py``).
 
 Grids are drawn as text, north at the top: ``~`` ocean, ``#`` land. The top row is land unless a test is about
 the north fold, so the fold does not connect anything.
@@ -460,3 +460,159 @@ def test_apply_rules_report_and_land_depth() -> None:
     assert report.removed_inlets == 1
     assert report.removed_islands == [(4, 3)]
     assert (depth[~ocean] == 0).all() and (depth[ocean] > 0).all()
+
+
+# --- rule 5: overflow sills (v2.2) ---------------------------------------------------------------------------------
+#
+# Depth grids are drawn as text as the masks, a digit being the depth in hundreds of metres; lon_lat gives each
+# cell (j, i) the centre lon = i, lat = j, so a point (lon, lat) is the cell (lat, lon).
+
+EVERYWHERE = (-180.0, 180.0, -90.0, 90.0)
+
+
+def depths(*rows: str) -> np.ndarray:
+    """Depths (m) from text rows, north first: ``#`` land, a digit the depth in hundreds of metres."""
+    return np.array([[0.0 if c == "#" else 100.0 * int(c) for c in row] for row in rows[::-1]])
+
+
+def edges(depth: np.ndarray) -> g.Edges:
+    return g.side_edges(depth.shape, g.T_PIVOT)
+
+
+RIDGE = (
+    "########",
+    "#99#999#",
+    "#995999#",  # (3, 3): 500 m through the ridge
+    "#99#999#",
+    "#992999#",  # (1, 3): 200 m through the ridge
+    "########",
+)
+
+
+def test_deepest_route_sill_is_its_bottleneck() -> None:
+    depth = depths(*RIDGE)
+    sill, side = g.deepest_route(depth, depth > 0, (2, 1), (2, 5), np.ones(depth.shape, bool), edges(depth))
+    assert sill == 500.0
+    assert side == ((3, 4), (3, 3))  # the shallowest side nearest to the end
+
+
+def test_deepest_route_stays_in_its_box() -> None:
+    depth = depths(*RIDGE)
+    allowed = np.ones(depth.shape, bool)
+    allowed[3] = False  # the deeper passage is outside the box
+    sill, side = g.deepest_route(depth, depth > 0, (2, 1), (2, 5), allowed, edges(depth))
+    assert sill == 200.0 and (1, 3) in side
+
+
+def test_deepest_route_across_the_dateline() -> None:
+    depth = depths(
+        "######",
+        "49##99",  # (1, 0) is 400 m and joins (1, 5) across the east-west period
+        "######",
+    )
+    sill, side = g.deepest_route(depth, depth > 0, (1, 1), (1, 4), np.ones(depth.shape, bool), edges(depth))
+    assert sill == 400.0
+    assert side == ((1, 5), (1, 0))
+
+
+def test_deepest_route_without_a_route() -> None:
+    depth = depths(
+        "######",
+        "99#999",
+        "99#999",
+        "######",
+    )
+    depth[:, -1] = 0.0  # no way round across the dateline either
+    assert g.deepest_route(depth, depth > 0, (1, 0), (1, 4), np.ones(depth.shape, bool), edges(depth)) == (None, None)
+
+
+def test_strait_cells_box_and_exclusion() -> None:
+    lon = np.array([[-30.0, -20.0, -10.0, 350.0]])  # 350E is -10
+    lat = np.array([[60.0, 65.0, 60.0, 70.0]])
+    strait = {"box": (-40.0, 0.0, 50.0, 70.0), "exclude": [(-19.0, 180.0, -90.0, 66.0)]}
+    assert g.strait_cells(lon, lat, strait).tolist() == [[True, True, False, True]]
+
+
+def overflow_case() -> tuple[np.ndarray, np.ndarray, dict]:
+    """A source ridge crossed at 800 m, and its target, crossed at 500 then 600 m."""
+    source = depths(
+        "########",
+        "#99#999#",
+        "#998999#",
+        "#99#999#",
+        "#99#999#",
+        "########",
+    )
+    target = depths(
+        "########",
+        "#99#999#",
+        "#995699#",
+        "#99#999#",
+        "#99#999#",
+        "########",
+    )
+    return source, target, {"Ridge": {"from": (1.0, 2.0), "to": (6.0, 2.0), "box": EVERYWHERE}}
+
+
+def preserve(source: np.ndarray, target: np.ndarray, straits: dict) -> list:
+    lon, lat = lon_lat(target.shape)
+    return g.preserve_sills(
+        target > 0, target, lon, lat, source > 0, source, lon, lat, straits, edges(target), edges(source)
+    )
+
+
+def test_overflow_sill_deepens_the_bottleneck_cells_to_the_source_sill() -> None:
+    source, target, straits = overflow_case()
+    before = target.copy()
+    deepened = preserve(source, target, straits)
+    assert deepened == [("Ridge", (3, 3), 500.0, 800.0), ("Ridge", (3, 4), 600.0, 800.0)]
+    changed = np.argwhere(target != before).tolist()
+    assert changed == [[3, 3], [3, 4]]
+    assert ((target > 0) == (before > 0)).all()  # the mask never changes
+
+
+def test_overflow_sill_already_deep_enough_is_left_alone() -> None:
+    source, target, straits = overflow_case()
+    target[3, 3:5] = 900.0
+    before = target.copy()
+    assert preserve(source, target, straits) == []
+    np.testing.assert_array_equal(target, before)
+
+
+def test_overflow_sill_without_a_route_names_the_strait() -> None:
+    source, target, straits = overflow_case()
+    target[3, 3] = 0.0  # the ridge is closed on the target grid
+    with pytest.raises(ValueError, match="Strait Ridge: no route between its points on the target grid"):
+        preserve(source, target, straits)
+
+
+def test_apply_rules_runs_rule_5_last() -> None:
+    source, target, straits = overflow_case()
+    lon, lat = lon_lat(target.shape)
+    ocean = target > 0
+    with pytest.raises(ValueError, match="need the source bathymetry"):
+        g.apply_rules(ocean.copy(), target.copy(), ocean.astype(float), 30.0, g.T_PIVOT, overflow_sills=straits)
+    report = g.apply_rules(
+        ocean,
+        target,
+        ocean.astype(float),
+        30.0,
+        g.T_PIVOT,
+        lon=lon,
+        lat=lat,
+        overflow_sills=straits,
+        source_ocean=source > 0,
+        source_depth=source,
+        source_lon=lon,
+        source_lat=lat,
+    )
+    assert [cell for _, cell, _, _ in report.deepened_sills] == [(3, 3), (3, 4)]
+    assert target[3, 3] == target[3, 4] == 800.0
+
+
+def test_nearest_cell_among_given_cells() -> None:
+    lon = np.array([[0.0, 1.0, 2.0]])
+    lat = np.zeros((1, 3))
+    assert g.nearest_cell(lon, lat, (0.0, 0.0), cells=np.array([[False, False, True]])) == (0, 2)
+    with pytest.raises(ValueError, match="no cell"):
+        g.nearest_cell(lon, lat, (0.0, 0.0), cells=np.zeros((1, 3), bool))

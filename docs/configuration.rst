@@ -66,8 +66,8 @@ Top level
    * - ``data_version``
      - str
      - ``v2.1``
-     - Version of the generated data, and the CDO series it needs (below): ``v1``, ``v2`` or
-       ``v2.1``. Set ``v1`` to reproduce the data of the first experiments, ``v2`` that of the
+     - Version of the generated data, and the CDO series it needs (below): ``v1``, ``v2``,
+       ``v2.1`` or ``v2.2``. Set ``v1`` to reproduce the data of the first experiments, ``v2`` that of the
        present-day runs made before v2.1.
 
 .. _data-version:
@@ -105,6 +105,13 @@ is written to ``provenance.yml``.
        at a corner behind the Gibraltar and Bab-el-Mandeb sills; in v2.1 such a cell is as deep
        as the ocean beside it (see :ref:`bathymetry-v2`). Only the present-day ``domain_cfg.nc``
        differs from v2, in three columns; the Eocene data is the same.
+   * - ``v2.2``
+     - 2.6.x
+     - v2.1 with the overflow sills of the source: the Denmark Strait, the Greenland-Scotland Ridge
+       and Davis Strait are as deep on PALEORCA2 as on ORCA2 (600, 800, 585 m; rule 5, see
+       :ref:`bathymetry-v2`). Only the present-day ``domain_cfg.nc`` differs from v2.1, in six
+       columns (their partial bottom cell gets thicker; same land-sea mask and number of levels);
+       the Eocene data is that of v2.1.
 
 Why CDO matters: the land-sea mask of a NEMO bathymetry is the ``remapcon`` ocean fraction
 thresholded at 0.5 (see :doc:`bathymetry`), and many PALEORCA2 cells have a fraction of exactly

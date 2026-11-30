@@ -526,12 +526,14 @@ def test_v2_processors_and_source_grid(tmp_path: Path) -> None:
 
 
 @pytest.mark.data_v2
-@pytest.mark.parametrize("version", ["v2", "v2.1"])
+@pytest.mark.parametrize("version", ["v2", "v2.1", "v2.2"])
 @pytest.mark.parametrize("period", ["present", "eocene"])
 def test_v2_domain_keeps_the_mask(tmp_path: Path, period: str, version: str) -> None:
-    """The domain built from a v2 or v2.1 bathymetry passes the mask check; the check reads the bathymetry (plan)."""
+    """The domain built from a v2, v2.1 or v2.2 bathymetry passes the mask check; the check reads the bathymetry
+    (plan). v2.2 keeps overflow sills in the present day only."""
     wf = workflow(write_config(tmp_path, data_version=version), period)
-    assert wf.processor_class.deep_corners == (version == "v2.1")
+    assert wf.processor_class.deep_corners == (version != "v2")
+    assert bool(wf.processor_class.overflow_sills) == (version == "v2.2" and period == "present")
     bathymetry = str(tmp_path / "tmp" / period / "nemo" / BATHYMETRY_FILES[period, version])
     assert bathymetry in dict((name, reads) for name, reads, _ in wf.plan())["generate_mask"]
     wf.run()

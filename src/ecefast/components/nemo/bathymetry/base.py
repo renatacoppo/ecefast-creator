@@ -109,6 +109,12 @@ class BathymetryProcessor:
     sills : dict
         v2: straits with a fixed sill depth, name -> ``(lon, lat, depth in m)``; the cell nearest to ``(lon, lat)``
         gets the depth and must be the only link between two basins (:func:`.geography.check_sills`).
+    overflow_sills : dict
+        v2.2: straits that must not be shallower on the target grid than on the source grid (rule 5,
+        :func:`.geography.preserve_sills`), name -> ``{"from": (lon, lat), "to": (lon, lat), "box": (lon0, lon1,
+        lat0, lat1), "exclude": [(lon0, lon1, lat0, lat1), ...]}``: a point in each basin, the box that confines
+        the route between them and, optional, boxes taken out of it. Data only; the source bathymetry is read on
+        its own grid from the preprocessed source file.
     """
 
     name: str = ""
@@ -125,6 +131,7 @@ class BathymetryProcessor:
     rule_based_geography: bool = False
     deep_corners: bool = False
     sills: ClassVar[dict[str, tuple[float, float, float]]] = {}
+    overflow_sills: ClassVar[dict[str, dict]] = {}
 
     def __init__(self, cfg, paths, grids, params, cdo):
         """
@@ -291,7 +298,7 @@ class BathymetryProcessor:
         preset = MASK_PRESETS[self.mask_type]
         target_bounds = self._target_bounds()
         min_depth = self.params["minimum_depth"]
-        fraction_file, depth_file = self._tmp(), self._tmp()
+        fraction_file, depth_file, source_file = self._tmp(), self._tmp(), self._tmp()
         try:
             self.cdo.remapcon(
                 target_bounds,
@@ -306,8 +313,9 @@ class BathymetryProcessor:
                 fraction = ds[self.variable_name()].squeeze().values
             with xr.open_dataset(depth_file) as ds:
                 result = ds.load()
+            source = self._source_bathymetry(preprocessed, source_file) if self.overflow_sills else {}
         finally:
-            for tmp in (fraction_file, depth_file):
+            for tmp in (fraction_file, depth_file, source_file):
                 if os.path.exists(tmp):
                     os.remove(tmp)
 
@@ -326,6 +334,8 @@ class BathymetryProcessor:
             lat=result["lat"].values,
             sills=self.sills,
             deep_corners=self.deep_corners,
+            overflow_sills=self.overflow_sills,
+            **source,
         )
         logger.info(
             "Geography rules: fold row made symmetric (%d cells), opened %d corner contacts, removed %d closed seas "
@@ -342,10 +352,34 @@ class BathymetryProcessor:
         result[var.name] = var.copy(data=depth.reshape(var.shape).astype(var.dtype))
         result.attrs["history"] = (
             f"{result.attrs.get('history', '')}\necefast: ocean-mean depth of the conservative remap, "
-            f"geography rules and sills (data version {'v2.1' if self.deep_corners else 'v2'})"
+            f"geography rules and sills (data version {self.data_version()})"
         ).strip()
         with atomic_write(output_file) as tmp:
             result.to_netcdf(tmp)
+
+    def _source_bathymetry(self, preprocessed: str, source_file: str) -> dict[str, np.ndarray]:
+        """The source bathymetry on its own grid, for rule 5: ``source_ocean``, ``source_depth`` (m, positive, 0 on
+        land), ``source_lon``, ``source_lat``, as keywords of :func:`.geography.apply_rules`.
+
+        The ``depth`` preset of ``mask_type`` is applied to the preprocessed file, so the depth has the convention
+        of the remap. The source is assumed to have no halo (true for the NEMO domains of ECE4-DATA:
+        ``DOMAIN_halo_size`` 0) and a T-point north fold (``source_jperio`` of ``apply_rules``); a time dimension of
+        length 1 is squeezed.
+        """
+        preset = MASK_PRESETS[self.mask_type]
+        self.cdo.copy(input=f"{preset['depth']} {preprocessed}", output=source_file, options=REMAP_OPTIONS)
+        with xr.open_dataset(source_file) as ds:
+            depth = ds[self.variable_name()].squeeze().values.astype(np.float64)
+            lon, lat = ds["lon"].values, ds["lat"].values
+        if lon.ndim == 1:  # a regular source grid
+            lon, lat = np.meshgrid(lon, lat)
+        return {"source_ocean": depth > 0, "source_depth": depth, "source_lon": lon, "source_lat": lat}
+
+    def data_version(self) -> str:
+        """The data version of a rule-based processor, for the ``history`` of its output."""
+        if self.overflow_sills:
+            return "v2.2"
+        return "v2.1" if self.deep_corners else "v2"
 
     def variable_name(self) -> str:
         """Name of the bathymetry variable after preprocessing."""

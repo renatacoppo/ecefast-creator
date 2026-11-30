@@ -44,6 +44,7 @@ from ecefast.components.nemo.plots import (
     forcing_files,
     fill_empty_cells,
     ocean_on,
+    overflow_sill_depths,
     plot_agreement,
     plot_domain,
     plot_same_grid,
@@ -230,6 +231,10 @@ def plot_nemo(domain, out_dir: str, reference_domains: list[str], grid: str, sou
     classes, basins, inlets = domain_classes(domain)
     save_figure(plot_domain(domain, classes), os.path.join(out_dir, "domain.png"))
     result = domain_summary(domain, basins, inlets, classes)
+    # the overflow sills that the bathymetry processor of the period keeps (v2.2), on every domain
+    overflow_sills = source[0].overflow_sills if source is not None else {}
+    if overflow_sills:
+        result["overflow_sills"] = overflow_sill_depths(domain, overflow_sills)
     logger.info(
         "Plots: %s, %d ocean cells, %d basins, %d one-cell passages, %d inlets (%d cells)",
         domain.label,
@@ -249,6 +254,8 @@ def plot_nemo(domain, out_dir: str, reference_domains: list[str], grid: str, sou
             other_classes, other_basins, other_inlets = domain_classes(other)
             save_figure(plot_domain(other, other_classes), os.path.join(out_dir, f"domain_reference_{other_grid}.png"))
             references[other_grid] = domain_summary(other, other_basins, other_inlets, other_classes)
+            if overflow_sills:
+                references[other_grid]["overflow_sills"] = overflow_sill_depths(other, overflow_sills)
             if other_grid == grid:
                 fig, counts = plot_same_grid(domain, other)
             else:

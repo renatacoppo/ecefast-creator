@@ -33,6 +33,7 @@ from ecefast.components.nemo.plots import (
     ocean_on,
     ocean_basins,
     ocean_inlets,
+    overflow_sill_depths,
     plot_agreement,
     plot_domain,
     plot_same_grid,
@@ -389,3 +390,21 @@ def test_write_source_ocean_nemo_domain(tmp_path: Path):
         np.testing.assert_array_equal(ds[OCEAN_FIELD].values, depth > 0)
         np.testing.assert_array_equal(ds["lon"].values, lon)
         assert "lon_bnds" in ds and "lat_bnds" in ds
+
+
+def test_overflow_sill_depths():
+    ocean = mask(["......", "oooooo", "oo.o..", "oooooo", "......"])
+    test = domain(ocean)
+    test.ocean[:, 0] = False  # no way round across the dateline
+    test.depth.values[:, 0] = np.nan
+    test.depth.values[2, 1] = 300.0  # the direct route crosses 300 m, the one round the land cell 800 m
+    test.depth.values[2, 3] = 800.0
+    # the points are the cells (1, 1) and (3, 1) (10 degree cells from 5E, 85S); longitudes in the boxes -180..180
+    wide = {"from": (15.0, -75.0), "to": (15.0, -55.0), "box": (-180.0, 180.0, -90.0, 90.0)}
+    narrow = wide | {"box": (10.0, 20.0, -90.0, 90.0)}  # column 1 only
+    blocked = narrow | {"exclude": [(10.0, 20.0, -70.0, -60.0)]}  # and not the cell (2, 1)
+    assert overflow_sill_depths(test, {"wide": wide, "narrow": narrow, "blocked": blocked}) == {
+        "wide": 800.0,
+        "narrow": 300.0,
+        "blocked": None,
+    }

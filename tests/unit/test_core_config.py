@@ -129,13 +129,14 @@ def test_data_version_in_placeholder(tmp_path: Path) -> None:
     assert load_config(write(tmp_path, raw)).machine.tmpdir == str(tmp_path / "tmp-v2.1")
 
 
-@pytest.mark.parametrize("version", ["v2", "v2.1"])
+@pytest.mark.parametrize("version", ["v2", "v2.1", "v2.2"])
 def test_data_version_v2(tmp_path: Path, version: str) -> None:
     assert load_config(write(tmp_path, minimal(tmp_path) | {"data_version": version})).data_version == version
 
 
 @pytest.mark.parametrize(
-    "version, source_grid", [(None, "ORCA2"), ("v1", "eORCA1"), ("v2", "ORCA2"), ("v2.1", "ORCA2")]
+    "version, source_grid",
+    [(None, "ORCA2"), ("v1", "eORCA1"), ("v2", "ORCA2"), ("v2.1", "ORCA2"), ("v2.2", "ORCA2")],
 )
 def test_present_nemo_source_grid_default_by_data_version(tmp_path: Path, version, source_grid: str) -> None:
     """The present-day bathymetry comes from eORCA1 in v1 and from ORCA2 in v2, unless the file says otherwise."""
@@ -163,7 +164,7 @@ def test_present_nemo_source_grid_in_placeholder(tmp_path: Path) -> None:
 @pytest.mark.parametrize(
     "value, match",
     [
-        ("v3", "'data_version' must be one of v1, v2, v2.1, got 'v3'"),
+        ("v3", "'data_version' must be one of v1, v2, v2.1, v2.2, got 'v3'"),
         (1, "'data_version' must be str, got 1"),
     ],
 )

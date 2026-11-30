@@ -6,20 +6,23 @@ Usage::
     python scripts/patch_nemo_restart.py OLD_DOMAIN_CFG NEW_DOMAIN_CFG RESTART_IN RESTART_OUT
 
 A restart written on the old domain has no water in the levels that only the new domain has (for example the cells
-that data version v2.1 deepens behind Gibraltar and Bab-el-Mandeb). The script copies the restart and fills those
-levels, and nothing else:
+that data version v2.1 deepens behind Gibraltar and Bab-el-Mandeb, or the overflow sills that v2.2 deepens: v2.1 to
+v2.2). With partial steps, the old bottom cell of a deepened column can also get thicker (v2.2: 591 -> 600 m), with
+or without new levels below it. The script copies the restart and changes these cells, and nothing else:
 
 - temperature, salinity, density and the vertical mixing fields (``MEAN_FIELDS``) get the mean of the side
   neighbours that have water at that level, as the bathymetry rule of v2.1 does for the depth. Cells are filled
   outwards from the old water, so a deepened cell next to another deepened cell gets its value in a later pass; a
   cell with no neighbour at its level takes the value of the level above it;
 - the reference state of the heat and salt budget diagnostics (``e3t_ini``, ``tmask_ini``, ``hc_loc_ini``,
-  ``sc_loc_ini``) is made consistent with the new water, so the diagnostics do not see it as a drift;
+  ``sc_loc_ini``) is made consistent with the new water, so the diagnostics do not see it as a drift; on a cell that
+  only got thicker, ``e3t_ini``, ``hc_loc_ini`` and ``sc_loc_ini`` are scaled by the ratio of the new to the old
+  ``e3t_0`` (same temperature and salinity, more water). Its tracers stay as they are;
 - velocities on the new cell faces stay at zero, as on land.
 
 The land-sea mask at the surface must be the same in both domains, so the sea-ice restart and the coupler restarts
-need no change. A cell that is water in the old domain and land in the new one is an error: this script only adds
-water. The east-west period is used to find neighbours; the north fold is not (no neighbour across it).
+need no change. A cell that is water in the old domain and land in the new one, or thinner, is an error: this script
+only adds water. The east-west period is used to find neighbours; the north fold is not (no neighbour across it).
 
 The restart must be a single global file (not one file per processor) on the grid of the two domains.
 """
@@ -82,6 +85,32 @@ def new_water(old_levels: np.ndarray, new_levels: np.ndarray, levels: int) -> np
     return wet_levels(new_levels, levels) & ~wet_levels(old_levels, levels)
 
 
+# Thicknesses (m) closer than this are the same: DOMAINcfg builds round them differently
+THICKNESS_TOLERANCE = 1e-6
+
+
+def thicker_cells(
+    old_levels: np.ndarray, new_levels: np.ndarray, old_thickness: np.ndarray, new_thickness: np.ndarray
+) -> np.ndarray:
+    """Mask ``(level, y, x)`` of the cells that have water in both domains and are thicker in the new one (the old
+    bottom cell of a deepened column, with partial steps).
+
+    Raises
+    ------
+    ValueError
+        If a cell with water in both domains is thinner in the new one.
+    """
+    both = wet_levels(old_levels, len(old_thickness)) & wet_levels(new_levels, len(new_thickness))
+    change = np.where(both, new_thickness - old_thickness, 0.0)
+    if (change < -THICKNESS_TOLERANCE).any():
+        level, j, i = (int(v) for v in np.argwhere(change < -THICKNESS_TOLERANCE)[0])
+        raise ValueError(
+            f"Cell (level, j, i) = {(level, j, i)} is thinner in the new domain ({old_thickness[level, j, i]:.2f} -> "
+            f"{new_thickness[level, j, i]:.2f} m): this script only adds water"
+        )
+    return change > THICKNESS_TOLERANCE
+
+
 def fill_from_neighbours(field: np.ndarray, known: np.ndarray, new: np.ndarray) -> np.ndarray:
     """Fill the ``new`` cells of ``field`` ``(level, y, x)`` with the mean of their side neighbours that are known.
 
@@ -140,7 +169,7 @@ def patch_restart(old_domain: Path, new_domain: Path, restart_in: Path, restart_
     ValueError
         If the domains or the restart do not fit (see :func:`new_water`), or a field to fill is missing.
     """
-    old_levels, _ = read_domain(old_domain)
+    old_levels, old_thickness = read_domain(old_domain)
     new_levels, thickness = read_domain(new_domain)
     with netCDF4.Dataset(restart_in) as ds:
         shape = ds["tn"].shape[1:]
@@ -150,11 +179,27 @@ def patch_restart(old_domain: Path, new_domain: Path, restart_in: Path, restart_
     if shape[1:] != old_levels.shape:
         raise ValueError(f"{restart_in} is on another grid than the domains: {shape[1:]} and {old_levels.shape}")
     new = new_water(old_levels, new_levels, shape[0])
+    thicker = thicker_cells(old_levels, new_levels, old_thickness, thickness)
     old = wet_levels(old_levels, shape[0])
-    columns = np.argwhere(new.any(axis=0))
-    logger.info("%d cells in %d columns have water only in the new domain", int(new.sum()), len(columns))
+    columns = np.argwhere((new | thicker).any(axis=0))
+    logger.info(
+        "%d cells have water only in the new domain, %d are thicker, in %d columns",
+        int(new.sum()),
+        int(thicker.sum()),
+        len(columns),
+    )
+    old_depth = (old_thickness * old).sum(axis=0)
+    new_depth = (thickness * wet_levels(new_levels, shape[0])).sum(axis=0)
     for j, i in columns:
-        logger.info("  column (j, i) = (%d, %d): %d -> %d levels", j, i, old_levels[j, i], new_levels[j, i])
+        logger.info(
+            "  column (j, i) = (%d, %d): %d -> %d levels, %.1f -> %.1f m",
+            j,
+            i,
+            old_levels[j, i],
+            new_levels[j, i],
+            old_depth[j, i],
+            new_depth[j, i],
+        )
 
     temporary = restart_out.with_name(restart_out.name + ".tmp")
     shutil.copyfile(restart_in, temporary)
@@ -172,9 +217,14 @@ def patch_restart(old_domain: Path, new_domain: Path, restart_in: Path, restart_
                 reference["sc_loc_ini"] = reference["e3t_ini"] * ds["sn"][0]
                 for name, values in reference.items():
                     ds[name][0] = np.where(new, values, ds[name][0])
+                # a thicker cell holds more water of the same temperature and salinity
+                ratio = np.where(thicker, thickness / np.where(thicker, old_thickness, 1.0), 1.0)
+                for name in ("e3t_ini", "hc_loc_ini", "sc_loc_ini"):
+                    ds[name][0] = np.where(thicker, ds[name][0] * ratio, ds[name][0])
             ds.history = (
                 f"{getattr(ds, 'history', '')}\npatch_nemo_restart.py: {int(new.sum())} cells that have water only "
-                f"in the new domain ({new_domain.name}) filled from their side neighbours"
+                f"in the new domain ({new_domain.name}) filled from their side neighbours, {int(thicker.sum())} "
+                "thicker cells in the budget reference"
             ).strip()
         os.replace(temporary, restart_out)
     finally:

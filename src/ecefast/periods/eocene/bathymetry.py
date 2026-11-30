@@ -60,4 +60,11 @@ class EoceneBathymetryV21(EoceneBathymetryV2):
 
 
 # the processor of each data version (data_version of the configuration)
-BATHYMETRIES = {"v1": EoceneBathymetry, "v2": EoceneBathymetryV2, "v2.1": EoceneBathymetryV21}
+# v2.2 changes the present day only (overflow sills of the source): the Herold bathymetry is the source of the Eocene
+# domain, so there is no finer source whose sills to keep, and the Eocene domain stays the one of v2.1
+BATHYMETRIES = {
+    "v1": EoceneBathymetry,
+    "v2": EoceneBathymetryV2,
+    "v2.1": EoceneBathymetryV21,
+    "v2.2": EoceneBathymetryV21,
+}

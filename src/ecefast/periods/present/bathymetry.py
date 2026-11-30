@@ -10,7 +10,8 @@ PALEORCA2). Another combination needs its own corrections (``bathymetry_correcti
 step stops.
 
 PresentDayBathymetryV2 (data version v2) has no manual corrections: conservative mask and depth, the geography
-rules and fixed sills. ``BATHYMETRIES`` gives the processor of each data version.
+rules and fixed sills; v2.1 adds deep corner cells, v2.2 the overflow sills of the source. ``BATHYMETRIES``
+gives the processor of each data version.
 """
 
 import glob
@@ -156,8 +157,36 @@ class PresentDayBathymetryV21(PresentDayBathymetryV2):
     deep_corners = True
 
 
+class PresentDayBathymetryV22(PresentDayBathymetryV21):
+    """
+    Processor for the present-day bathymetry, data version v2.2.
+    As :class:`PresentDayBathymetryV21`, with the overflow sills of the Nordic Seas and Davis Strait as deep as in
+    the source (rule 5, ``overflow_sills``). The conservative remap averages a narrow channel with the ridge around
+    it, so on PALEORCA2 v2.1 these sills are 60-130 m shallower than on ORCA2.
+    """
+
+    # A point in each basin and the box that confines the route between them (lon -180..180), as measured in the
+    # v2.2 plan (sill.py): on ORCA2 the sills are 600, 800 and 585 m. The Denmark Strait box leaves out the water
+    # east of Iceland, so its route does not go round it.
+    overflow_sills = {
+        "Denmark Strait": {
+            "from": (-32.0, 62.0),
+            "to": (-12.0, 69.0),
+            "box": (-60.0, 180.0, -90.0, 72.0),
+            "exclude": [(-19.0, 180.0, -90.0, 66.0)],
+        },
+        "Greenland-Scotland Ridge": {"from": (-30.0, 60.0), "to": (0.0, 70.0), "box": (-60.0, 30.0, -90.0, 72.0)},
+        "Davis Strait": {"from": (-52.0, 60.0), "to": (-66.0, 73.0), "box": (-80.0, -45.0, -90.0, 76.0)},
+    }
+
+
 # the processor of each data version (data_version of the configuration)
-BATHYMETRIES = {"v1": PresentDayBathymetry, "v2": PresentDayBathymetryV2, "v2.1": PresentDayBathymetryV21}
+BATHYMETRIES = {
+    "v1": PresentDayBathymetry,
+    "v2": PresentDayBathymetryV2,
+    "v2.1": PresentDayBathymetryV21,
+    "v2.2": PresentDayBathymetryV22,
+}
 
 
 # ======================================================================

@@ -25,6 +25,7 @@ from ecefast.periods.present.bathymetry import (
     PresentDayBathymetry,
     PresentDayBathymetryV2,
     PresentDayBathymetryV21,
+    PresentDayBathymetryV22,
 )
 
 pytestmark = [pytest.mark.unit, pytest.mark.data_v2]
@@ -131,9 +132,20 @@ def test_rule_based_geography_needs_remapcon(tmp_path: Path) -> None:
 
 
 def test_processors_of_each_data_version() -> None:
-    assert PRESENT == {"v1": PresentDayBathymetry, "v2": PresentDayBathymetryV2, "v2.1": PresentDayBathymetryV21}
-    assert EOCENE == {"v1": EoceneBathymetry, "v2": EoceneBathymetryV2, "v2.1": EoceneBathymetryV21}
-    for v1, v2, v21 in (PRESENT.values(), EOCENE.values()):
+    assert PRESENT == {
+        "v1": PresentDayBathymetry,
+        "v2": PresentDayBathymetryV2,
+        "v2.1": PresentDayBathymetryV21,
+        "v2.2": PresentDayBathymetryV22,
+    }
+    # v2.2 changes the present day only: the Eocene domain is that of v2.1
+    assert EOCENE == {
+        "v1": EoceneBathymetry,
+        "v2": EoceneBathymetryV2,
+        "v2.1": EoceneBathymetryV21,
+        "v2.2": EoceneBathymetryV21,
+    }
+    for v1, v2, v21, _ in (PRESENT.values(), EOCENE.values()):
         assert not v1.rule_based_geography and v2.rule_based_geography
         assert v2.remap_method == "remapcon" and v1.name == v2.name
         # v2.1 is v2 with deep corner cells, and nothing else
@@ -143,6 +155,12 @@ def test_processors_of_each_data_version() -> None:
     assert PresentDayBathymetryV2.postprocess is BathymetryProcessor.postprocess
     assert set(PresentDayBathymetryV2.sills) == {"Gibraltar", "Bab-el-Mandeb"}
     assert EoceneBathymetryV2.sills == {}
+    # v2.2 is v2.1 with the overflow sills of the source, and nothing else; no other processor has any
+    assert issubclass(PresentDayBathymetryV22, PresentDayBathymetryV21)
+    assert PresentDayBathymetryV22.sills == PresentDayBathymetryV21.sills and PresentDayBathymetryV22.deep_corners
+    assert set(PresentDayBathymetryV22.overflow_sills) == {"Denmark Strait", "Greenland-Scotland Ridge", "Davis Strait"}
+    others = [*PRESENT.values(), *EOCENE.values()]
+    assert all(p.overflow_sills == {} for p in others if p is not PresentDayBathymetryV22)
 
 
 def test_source_grid_description_and_prefix() -> None:
@@ -162,3 +180,53 @@ def test_north_fold_matches_the_domaincfg_namelist() -> None:
     template = Path(base.__file__).parents[1] / "domain" / "namelist_cfg.j2"
     jperio = re.search(r"^\s*jperio\s*=\s*(\d+)", template.read_text(), re.MULTILINE)
     assert int(jperio.group(1)) == base.NORTH_FOLD
+
+
+class ChannelBathymetry(EoceneBathymetryV2):
+    """v2 with one overflow sill: the channel across the ridge of :func:`channel_elevation`."""
+
+    overflow_sills = {"Channel": {"from": (-165.0, 10.5), "to": (-150.0, 10.5), "box": (-170.0, -145.0, 0.0, 20.0)}}
+
+
+def channel_elevation() -> np.ndarray:
+    """The ocean of :func:`source_elevation` with a 100 m deep ridge at 200-204E, crossed at 10-11N by a channel
+    1000 m deep and one source cell wide: the conservative remap gives the target cells of the channel about 550 m."""
+    elev = source_elevation()
+    elev[30:150, 200:204] = -100.0  # the ridge, 60S to 60N
+    elev[100, 200:204] = -1000.0  # the channel, 10-11N
+    return elev
+
+
+def test_overflow_sill_is_as_deep_as_in_the_source(tmp_path: Path) -> None:
+    """v2.2: _remap_rule_based reads the source on its own grid and deepens the averaged channel to its sill."""
+    source = tmp_path / "herold.nc"
+    xr.Dataset(
+        {"paleotopo": (("lat", "lon"), channel_elevation())},
+        coords={
+            "lat": ("lat", np.arange(-89.5, 90.0), {"units": "degrees_north", "standard_name": "latitude"}),
+            "lon": ("lon", np.arange(0.5, 360.0), {"units": "degrees_east", "standard_name": "longitude"}),
+        },
+    ).to_netcdf(source)
+    write_target_bounds(tmp_path / "coordinates" / GRID / "coords_bounds_T.nc")
+    args = (
+        {"name": "eocene", "source_file": str(source)},
+        {"bathydir": str(tmp_path / "bathymetry"), "coordsdir": str(tmp_path / "coordinates")},
+        {"target": GRID, "source": None, "staggering_target": "T"},
+        {"minimum_depth": 30.0},
+        get_cdo(),
+    )
+    depths = {}
+    for cls in (EoceneBathymetryV2, ChannelBathymetry):
+        processor = cls(*args)
+        processor.process()
+        with xr.open_dataset(processor.output_file) as ds:
+            depths[cls] = ds["bathy_metry"].squeeze().values
+            history = ds.attrs["history"]
+    channel = (50, slice(100, 102))  # target cells of 10-12N, 200-204E
+    averaged = np.average([1000.0, 100.0], weights=np.cos(np.deg2rad([10.5, 11.5])))  # about 550 m
+    np.testing.assert_allclose(depths[EoceneBathymetryV2][channel], averaged, rtol=1e-6)
+    np.testing.assert_allclose(depths[ChannelBathymetry][channel], 1000.0)
+    changed = depths[ChannelBathymetry] != depths[EoceneBathymetryV2]
+    assert np.argwhere(changed).tolist() == [[50, 100], [50, 101]]
+    assert ((depths[ChannelBathymetry] > 0) == (depths[EoceneBathymetryV2] > 0)).all()
+    assert "data version v2.2" in history
