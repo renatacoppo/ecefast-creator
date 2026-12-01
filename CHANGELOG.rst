@@ -15,6 +15,10 @@ Unreleased
 Added
 ~~~~~
 
+- ``scripts/zonal_initial_state.py RESTART... DOMAIN WOA_FILE OUTPUT``: a NEMO initial state on the WOA grid (a copy
+  of ``woa13-levitus-L31.nc`` with new ``thetao`` and ``so``) from the volume-weighted global zonal mean of a
+  present-day restart, smoothed in latitude (Gaussian, ``--sigma`` degrees). The restart is one global file or the
+  files of all its processors (#?).
 - Eocene ocean basins in ``subbasins.nc`` (``data_version: v2.2``): ``fill_basins`` fills each basin from a seed
   point on the ocean mask, across no cut line, with cells connected through their sides as in the geography rules.
   A bathymetry processor declares the seeds and the cut lines in ``basins``; ``EoceneBathymetryV22`` cuts the Drake

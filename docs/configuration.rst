@@ -139,6 +139,22 @@ coupler restarts need nothing.
        /path/to/present-v2.1/nemo/domain/PALEORCA2/domain_cfg.nc \
        EXP_00876576_restart.nc EXP_00876576_restart_v2.1.nc
 
+To start the Eocene ocean from a state that looks like a present-day run (instead of WOA or a
+DeepMIP profile), ``scripts/zonal_initial_state.py`` writes a copy of the WOA initial state (same
+grid, levels and format, so the same interpolation weights) with the temperature and salinity of a
+present-day restart, averaged along latitude over the global ocean, weighted by volume and smoothed
+in latitude with a Gaussian (``--sigma``, default 5 degrees). Every point of a row gets the same
+value, so it needs nothing of the Eocene geography. The restart is one global file or the files of
+all its processors (as below), written on the given domain. The sea ice is not in the file: SI3
+makes its initial ice from the initial SST (``&namini`` of the ice namelist).
+
+.. code-block:: bash
+
+   python scripts/zonal_initial_state.py EXP/restart/084/EXP_00727560_restart_[0-9][0-9][0-9][0-9].nc \
+       /path/to/present-v2/nemo/domain/PALEORCA2/domain_cfg.nc \
+       /path/to/present/initial_state/nemo/ts_state/woa13-levitus-L31.nc \
+       EXP-L31_zonal.nc
+
 ``machine``
 -----------
 
