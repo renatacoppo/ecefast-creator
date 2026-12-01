@@ -94,8 +94,13 @@ class BathymetryProcessor:
     output_prefix : str or None
         Prefix of the output file name; defaults to ``cfg['name']``.
     regional_subbasins : bool
-        ``subbasins.nc`` gets the Atlantic, Pacific, Indian and Indo-Pacific masks (present-day polygons);
-        ``False``: the global mask only.
+        ``subbasins.nc`` gets the Atlantic, Pacific, Indian and Indo-Pacific masks (present-day polygons, or
+        ``basins`` when set); ``False``: the global mask only.
+    basins : dict
+        Basins of ``subbasins.nc`` filled from seed points instead of the present-day polygons
+        (:func:`ecefast.components.nemo.domain.subbasins.fill_basins`): ``{"seeds": {basin: (lon, lat)}, "cuts":
+        {gateway: [(lon, lat), ...]}}``, with the basins ``atlantic``, ``pacific`` and ``indian``, and a cut line
+        from land to land across each gateway between two basins. Empty: not used.
     transport_sections : bool
         The transport sections of NEMO diadct (present-day straits and passages, step ``sections``) fit this
         bathymetry; ``False``: the step is a configuration error.
@@ -127,6 +132,7 @@ class BathymetryProcessor:
     remap_method = None
     output_prefix = None
     regional_subbasins: bool = True
+    basins: ClassVar[dict] = {}
     transport_sections: bool = True
     rule_based_geography: bool = False
     deep_corners: bool = False

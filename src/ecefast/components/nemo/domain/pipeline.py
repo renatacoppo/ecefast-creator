@@ -9,6 +9,7 @@ that runs DOMAINcfg (``ecefast.tools.ecearth``). It runs as the ``nemo`` step of
 (``ecefast nemo run``) and inside the ``domain`` step of ``ecefast eocene run`` (unless ``eocene.nemo.domain_dir`` is set).
 """
 
+import json
 import logging
 import os
 import shutil
@@ -412,8 +413,9 @@ class NEMOWorkflow:
     def generate_subbasins(self):
         """Generate the ocean subbasin masks (``subbasins.nc``) with domain/subbasins.py.
 
-        The regional basins are fixed lon/lat polygons drawn on present-day geography. A bathymetry whose processor
-        sets ``regional_subbasins = False`` gets the global mask only.
+        The regional basins are filled from the seed points of the processor's ``basins`` when set, else fixed
+        lon/lat polygons drawn on present-day geography. A bathymetry whose processor sets
+        ``regional_subbasins = False`` gets the global mask only.
         """
         src_dir, tgt_dir, name = self.paths["namelist_dir"], self.domain_dir, self.name
         logger.info("Generating subbasin masks for %s -> %s", name, tgt_dir)
@@ -421,6 +423,8 @@ class NEMOWorkflow:
         args = ["--src_dir", src_dir, "--tgt_dir", tgt_dir, "--name", name, "--log-level", self.log_level]
         if not self.processor_class.regional_subbasins:
             args.append("--global-only")
+        elif self.processor_class.basins:
+            args += ["--basins", json.dumps(self.processor_class.basins)]
         self.executor.run_python_script("domain/subbasins.py", args)
 
     # ------------------------------------------------------------------

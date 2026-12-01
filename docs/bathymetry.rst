@@ -224,7 +224,9 @@ instead of corrections:
        overflow_sills = {}                    # straits kept as deep as in the source (rule 5), e.g.
        # {"Gateway": {"from": (lon, lat), "to": (lon, lat), "box": (lon0, lon1, lat0, lat1)}}
        output_prefix = "MY_EOCENE"
-       regional_subbasins = False             # the present-day basin polygons do not fit
+       regional_subbasins = False             # the present-day basin polygons do not fit; or set basins:
+       # {"seeds": {"atlantic": (lon, lat), "pacific": ..., "indian": ...},
+       #  "cuts": {"gateway": [(lon, lat), ...]}}  # cut lines from land to land between two basins
        transport_sections = False             # the present-day sections do not fit
 
        def postprocess(self, remap_file, output_dir):

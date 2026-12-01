@@ -3,27 +3,41 @@
 """
 Generate ocean subbasin masks for NEMO simulations.
 
-Creates masks for Atlantic, Pacific, Indian, Indo-Pacific, and Global basins
-using fixed lon/lat polygons drawn on present-day geography; ocean points outside all polygons stay
-unassigned. The pipeline runs it for every bathymetry. Bathymetries whose processor sets
-``regional_subbasins = False`` (paleo ones) get the global mask only: the present-day polygons do not fit their
-geography (``notebooks/analysis/eocene-subbasins.ipynb``).
+Creates masks for Atlantic, Pacific, Indian, Indo-Pacific, and Global basins. The pipeline runs it for every
+bathymetry, with one of three methods chosen by the bathymetry processor:
+
+- ``basins`` set (paleo bathymetries of data version v2.2): each basin is filled from a seed point on the ocean
+  mask, with cut lines across the gateways between basins (:func:`fill_basins`). The basins follow the coastline of
+  the bathymetry; ocean cut off from every basin (the Eocene Arctic) is in the global mask only.
+- ``regional_subbasins`` (default): fixed lon/lat polygons drawn on present-day geography; ocean points outside all
+  polygons stay unassigned.
+- ``regional_subbasins = False``: the global mask only (paleo bathymetries before v2.2: the present-day polygons do
+  not fit their geography, ``notebooks/analysis/eocene-subbasins.ipynb``).
 """
 
 import argparse
+import json
 import logging
 import os
 import numpy as np
+import shapely
 import xarray as xr
 from shapely.geometry import Point, Polygon, MultiPolygon
 
 from ecefast.core.logger import setup_logger
+from ecefast.components.nemo.bathymetry.base import NORTH_FOLD
+from ecefast.components.nemo.bathymetry.geography import label_bodies, side_edges
 
 # explicit name: this file runs as a script (pipeline subprocess), where __name__ is "__main__"
 logger = logging.getLogger("ecefast.components.nemo.domain.subbasins")
 
+# basins of fill_basins (keys of the seeds of a bathymetry processor's ``basins``) and their mask in subbasins.nc
+BASIN_MASKS = {"atlantic": "atlmsk", "pacific": "pacmsk", "indian": "indmsk"}
 
-def generate_subbasin_masks(src_dir: str, tgt_dir: str, name: str, regional: bool = True) -> None:
+
+def generate_subbasin_masks(
+    src_dir: str, tgt_dir: str, name: str, regional: bool = True, basins: dict | None = None
+) -> None:
     """Generate subbasin masks from mesh_mask file.
 
     Args:
@@ -32,6 +46,9 @@ def generate_subbasin_masks(src_dir: str, tgt_dir: str, name: str, regional: boo
         name: Bathymetry name to identify the correct mesh_mask_{name}.nc file
         regional: If False, write the global mask (glomsk) only, without the Atlantic, Pacific, Indian and
             Indo-Pacific masks (whose polygons follow present-day geography)
+        basins: ``{"seeds": {basin: (lon, lat)}, "cuts": {gateway: [(lon, lat), ...]}}``: fill the Atlantic,
+            Pacific and Indian masks from the seeds, across no cut line (:func:`fill_basins`), instead of the
+            present-day polygons. Takes precedence over ``regional``.
     """
     mesh_file = f"mesh_mask_{name}.nc"
     logger.info("Generating subbasins from %s", mesh_file)
@@ -71,6 +88,13 @@ def generate_subbasin_masks(src_dir: str, tgt_dir: str, name: str, regional: boo
     logger.info("Latitude range: [%.2f, %.2f]", navlat.min(), navlat.max())
     logger.info("Ocean points: %d", np.sum(tmask == 1))
 
+    if basins:
+        filled = fill_basins(tmask == 1, navlon, navlat, basins["seeds"], basins["cuts"])
+        ds = basin_masks(tmask, *(filled[basin].astype(int) for basin in BASIN_MASKS), navlon, navlat)
+        log_statistics(ds, tmask)
+        write_subbasins(ds, tgt_dir)
+        return
+
     if not regional:
         logger.info(
             "Global mask only for %s: the regional basin polygons follow present-day geography "
@@ -91,8 +115,6 @@ def generate_subbasin_masks(src_dir: str, tgt_dir: str, name: str, regional: boo
     atlmsk = np.zeros_like(tmask, dtype=int)
     pacmsk = np.zeros_like(tmask, dtype=int)
     indmsk = np.zeros_like(tmask, dtype=int)
-    indpacmsk = np.zeros_like(tmask, dtype=int)
-    glomsk = np.zeros_like(tmask, dtype=int)
 
     # Define ocean basin polygons
     # NOTE: Polygons are defined in (longitude, latitude) coordinates
@@ -215,16 +237,38 @@ def generate_subbasin_masks(src_dir: str, tgt_dir: str, name: str, regional: boo
                     indmsk[j, i] = 1
                 # If none match, point remains unassigned (0)
 
-    # Statistics
-    logger.info("Basin statistics:")
-    logger.info("  Atlantic points: %d (%.1f%%)", np.sum(atlmsk), 100 * np.sum(atlmsk) / np.sum(tmask))
-    logger.info("  Pacific points: %d (%.1f%%)", np.sum(pacmsk), 100 * np.sum(pacmsk) / np.sum(tmask))
-    logger.info("  Indian points: %d (%.1f%%)", np.sum(indmsk), 100 * np.sum(indmsk) / np.sum(tmask))
-    unassigned = np.sum(tmask) - np.sum(atlmsk) - np.sum(pacmsk) - np.sum(indmsk)
-    logger.info("  Unassigned points: %d (%.1f%%)", unassigned, 100 * unassigned / np.sum(tmask))
+    ds = basin_masks(tmask, atlmsk, pacmsk, indmsk, navlon, navlat)
+    log_statistics(ds, tmask)
+    write_subbasins(ds, tgt_dir)
 
-    # Derived masks
+
+def basin_masks(
+    tmask: np.ndarray,
+    atlmsk: np.ndarray,
+    pacmsk: np.ndarray,
+    indmsk: np.ndarray,
+    navlon: np.ndarray,
+    navlat: np.ndarray,
+) -> xr.Dataset:
+    """The dataset of ``subbasins.nc``: the three basin masks, the Indo-Pacific and the global mask.
+
+    Parameters
+    ----------
+    tmask : numpy.ndarray
+        Surface ocean mask (y, x), 1 for ocean.
+    atlmsk, pacmsk, indmsk : numpy.ndarray
+        Atlantic, Pacific and Indian masks (y, x) of integers, 1 in the basin.
+    navlon, navlat : numpy.ndarray
+        Longitude and latitude of the T points (y, x).
+
+    Returns
+    -------
+    xarray.Dataset
+        ``atlmsk``, ``pacmsk``, ``indmsk``, ``indpacmsk`` and ``glomsk`` on ``(y, x)``, with ``navlon`` and
+        ``navlat`` as coordinates.
+    """
     indpacmsk = ((pacmsk == 1) | (indmsk == 1)).astype(int)
+    glomsk = np.zeros_like(tmask, dtype=int)
     glomsk[tmask == 1] = 1
 
     # Create output dataset
@@ -245,8 +289,129 @@ def generate_subbasin_masks(src_dir: str, tgt_dir: str, name: str, regional: boo
     ds["indmsk"].attrs = {"long_name": "Indian Ocean mask", "units": "1"}
     ds["indpacmsk"].attrs = {"long_name": "Indo-Pacific Ocean mask", "units": "1"}
     ds["glomsk"].attrs = {"long_name": "Global ocean mask", "units": "1"}
+    return ds
 
-    write_subbasins(ds, tgt_dir)
+
+def log_statistics(ds: xr.Dataset, tmask: np.ndarray) -> None:
+    """Log the number of ocean points of each basin of ``ds`` and of the unassigned ones."""
+    ocean = np.sum(tmask)
+    logger.info("Basin statistics:")
+    for var, label in (("atlmsk", "Atlantic"), ("pacmsk", "Pacific"), ("indmsk", "Indian")):
+        points = int(ds[var].sum())
+        logger.info("  %s points: %d (%.1f%%)", label, points, 100 * points / ocean)
+    unassigned = ocean - int(ds["atlmsk"].sum() + ds["pacmsk"].sum() + ds["indmsk"].sum())
+    logger.info("  Unassigned points: %d (%.1f%%)", unassigned, 100 * unassigned / ocean)
+
+
+def cut_edges(
+    lon: np.ndarray, lat: np.ndarray, edges: tuple[np.ndarray, np.ndarray], cuts: dict[str, list]
+) -> np.ndarray:
+    """Which side edges of the grid cross a cut line.
+
+    An edge is the segment between the T points of two cells that share a side, drawn the short way round in
+    longitude; it is cut when it touches any cut line, or the line shifted by 360 degrees east or west.
+
+    Parameters
+    ----------
+    lon, lat : numpy.ndarray
+        Longitude and latitude of the T points (y, x).
+    edges : tuple of numpy.ndarray
+        Pairs of flat cell indices that share a side (:func:`.geography.side_edges`).
+    cuts : dict of str to list
+        Name -> polyline ``[(lon, lat), ...]``.
+
+    Returns
+    -------
+    numpy.ndarray
+        Boolean, one value per edge.
+    """
+    a, b = edges
+    flat_lon, flat_lat = lon.ravel(), lat.ravel()
+    east = flat_lon[a] + (flat_lon[b] - flat_lon[a] + 180.0) % 360.0 - 180.0
+    segments = shapely.linestrings(
+        np.stack([np.stack([flat_lon[a], flat_lat[a]], -1), np.stack([east, flat_lat[b]], -1)], axis=1)
+    )
+    cut = np.zeros(a.size, dtype=bool)
+    for line in cuts.values():
+        for shift in (-360.0, 0.0, 360.0):
+            cut |= shapely.intersects(segments, shapely.LineString([(x + shift, y) for x, y in line]))
+    return cut
+
+
+def fill_basins(
+    ocean: np.ndarray,
+    lon: np.ndarray,
+    lat: np.ndarray,
+    seeds: dict[str, tuple[float, float]],
+    cuts: dict[str, list],
+    jperio: int = NORTH_FOLD,
+) -> dict[str, np.ndarray]:
+    """Basins of an ocean mask, each filled from a seed point across no cut line.
+
+    Two ocean cells are connected when they share a side (as in the geography rules) and the segment between
+    their T points crosses no cut line. Each basin is the water body of the ocean cell nearest to its seed. A water
+    body without a seed (a cell cut off by a diagonal line, a sea behind a cut) joins the basin it touches across
+    the cuts if there is exactly one; one that touches two basins or none (the Eocene Arctic, cut from the Atlantic
+    and from the Indian Ocean) is in no basin.
+
+    Parameters
+    ----------
+    ocean : numpy.ndarray
+        Boolean ocean mask (y, x).
+    lon, lat : numpy.ndarray
+        Longitude and latitude of the T points (y, x).
+    seeds : dict of str to tuple of float
+        Basin -> ``(lon, lat)`` of a point in it.
+    cuts : dict of str to list
+        Gateway -> polyline ``[(lon, lat), ...]`` across it, from land to land.
+    jperio : int, optional
+        North fold of the grid (default: the target grid of the domain pipeline).
+
+    Returns
+    -------
+    dict of str to numpy.ndarray
+        Basin -> boolean mask (y, x); the masks do not overlap.
+
+    Raises
+    ------
+    ValueError
+        If two seeds lie in the same water body: a gateway between them has no cut line.
+    """
+    edges = side_edges(ocean.shape, jperio)
+    cut = cut_edges(lon, lat, edges, cuts)
+    a, b = edges
+    bodies = label_bodies(ocean, (a[~cut], b[~cut]))
+
+    body_basin = {}
+    for basin, (x, y) in seeds.items():
+        distance = np.where(ocean, (lon - x) ** 2 + (lat - y) ** 2, np.inf)
+        body = int(bodies.flat[distance.argmin()])
+        if body in body_basin:
+            raise ValueError(
+                f"Basins {body_basin[body]} and {basin} are one water body: a gateway between them has no cut line"
+            )
+        body_basin[body] = basin
+
+    # water bodies without a seed: the basins each one touches across a cut
+    flat = bodies.ravel()
+    touching: dict[int, set[str]] = {}
+    ocean_edge = cut & ocean.ravel()[a] & ocean.ravel()[b]
+    for p, q in zip(flat[a[ocean_edge]], flat[b[ocean_edge]]):
+        for body, other in ((p, q), (q, p)):
+            if body not in body_basin and other in body_basin:
+                touching.setdefault(int(body), set()).add(body_basin[other])
+    for body in sorted(set(np.unique(flat[flat >= 0]).tolist()) - set(body_basin)):
+        basins = touching.get(body, set())
+        cells = int((flat == body).sum())
+        if len(basins) == 1:
+            body_basin[body] = basins.pop()
+            logger.debug("Water body of %d cells joins the %s basin", cells, body_basin[body])
+        else:
+            logger.info(
+                "Water body of %d cells is in no basin (touches: %s)", cells, ", ".join(sorted(basins)) or "none"
+            )
+
+    return {basin: np.isin(bodies, [body for body, name in body_basin.items() if name == basin]) for basin in seeds}
 
 
 def write_subbasins(ds: xr.Dataset, tgt_dir: str) -> None:
@@ -268,9 +433,14 @@ if __name__ == "__main__":
     parser.add_argument(
         "--global-only", action="store_true", help="Write the global mask only (no regional basin masks)"
     )
+    parser.add_argument(
+        "--basins",
+        type=json.loads,
+        help='basins filled from seeds, as JSON: {"seeds": {basin: [lon, lat]}, "cuts": {gateway: [[lon, lat], ...]}}',
+    )
     parser.add_argument("--log-level", type=str, default="INFO", help="Log level (DEBUG, INFO, WARNING, ...)")
 
     args = parser.parse_args()
     setup_logger(args.log_level)
 
-    generate_subbasin_masks(args.src_dir, args.tgt_dir, args.name, regional=not args.global_only)
+    generate_subbasin_masks(args.src_dir, args.tgt_dir, args.name, regional=not args.global_only, basins=args.basins)

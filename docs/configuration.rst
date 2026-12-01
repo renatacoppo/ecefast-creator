@@ -110,8 +110,9 @@ is written to ``provenance.yml``.
      - v2.1 with the overflow sills of the source: the Denmark Strait, the Greenland-Scotland Ridge
        and Davis Strait are as deep on PALEORCA2 as on ORCA2 (600, 800, 585 m; rule 5, see
        :ref:`bathymetry-v2`). Only the present-day ``domain_cfg.nc`` differs from v2.1, in six
-       columns (their partial bottom cell gets thicker; same land-sea mask and number of levels);
-       the Eocene data is that of v2.1.
+       columns (their partial bottom cell gets thicker; same land-sea mask and number of levels).
+       The Eocene domain is that of v2.1; its ``subbasins.nc`` gets Eocene Atlantic, Pacific and
+       Indian basins (``generate_subbasins``) instead of the global mask only.
 
 Why CDO matters: the land-sea mask of a NEMO bathymetry is the ``remapcon`` ocean fraction
 thresholded at 0.5 (see :doc:`bathymetry`), and many PALEORCA2 cells have a fraction of exactly
@@ -329,8 +330,10 @@ before it, from this run or an earlier one.
      - Post-processes the raw output into the files EC-Earth reads.
      - ``domain_cfg.nc``, ``maskutil.nc``
    * - ``generate_subbasins``
-     - Basin masks: Atlantic, Pacific, Indian, Indo-Pacific and global for the present day; global
-       only for the Eocene.
+     - Basin masks: Atlantic, Pacific, Indian, Indo-Pacific and global. Present day: fixed lon/lat
+       polygons on present-day geography. Eocene: global only up to v2.1; from v2.2 each basin is
+       filled from a seed point up to cut lines across the gateways (``EoceneBathymetryV22.basins``),
+       and the nearly closed Arctic is in the global mask only.
      - ``subbasins.nc``
    * - ``sections``
      - The transport sections of the NEMO diagnostic ``diadct``, with SECTIONS_DIADCT (Atos only)

@@ -19,6 +19,7 @@ from ecefast.periods.eocene.bathymetry import (
     EoceneBathymetry,
     EoceneBathymetryV2,
     EoceneBathymetryV21,
+    EoceneBathymetryV22,
 )
 from ecefast.periods.present.bathymetry import (
     BATHYMETRIES as PRESENT,
@@ -138,13 +139,16 @@ def test_processors_of_each_data_version() -> None:
         "v2.1": PresentDayBathymetryV21,
         "v2.2": PresentDayBathymetryV22,
     }
-    # v2.2 changes the present day only: the Eocene domain is that of v2.1
+    # v2.2 changes the present-day domain only: the Eocene domain is that of v2.1, with Eocene basins in subbasins.nc
     assert EOCENE == {
         "v1": EoceneBathymetry,
         "v2": EoceneBathymetryV2,
         "v2.1": EoceneBathymetryV21,
-        "v2.2": EoceneBathymetryV21,
+        "v2.2": EoceneBathymetryV22,
     }
+    assert issubclass(EoceneBathymetryV22, EoceneBathymetryV21) and EoceneBathymetryV22.regional_subbasins
+    assert set(EoceneBathymetryV22.basins["seeds"]) == {"atlantic", "pacific", "indian"}
+    assert all(p.basins == {} for p in [*PRESENT.values(), *EOCENE.values()] if p is not EoceneBathymetryV22)
     for v1, v2, v21, _ in (PRESENT.values(), EOCENE.values()):
         assert not v1.rule_based_geography and v2.rule_based_geography
         assert v2.remap_method == "remapcon" and v1.name == v2.name

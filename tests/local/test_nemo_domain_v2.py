@@ -17,6 +17,7 @@ import yaml
 
 from ecefast.components.nemo.bathymetry import geography
 from ecefast.components.nemo.domain.pipeline import NEMOWorkflow
+from ecefast.components.nemo.domain.subbasins import fill_basins
 from ecefast.core.config import load_config
 from ecefast.core.workspace import Context
 from ecefast.periods.eocene.bathymetry import BATHYMETRIES as EOCENE
@@ -39,6 +40,9 @@ EXPECTED = {
     "present": (16733, 11, 8, 54),
     "eocene": (17017, 12, 1, 485),
 }
+# ocean cells of the Atlantic, Pacific and Indian basins of the Eocene domain (EoceneBathymetryV22.basins, data
+# version v2.2, on the domain of v2 = v2.1 = v2.2); the other 909 cells (the Arctic) are in the global mask only
+EOCENE_BASINS = {"atlantic": 3602, "pacific": 9132, "indian": 3374}
 
 
 def counts(domain_file: Path) -> tuple[int, int, int, int]:
@@ -87,3 +91,10 @@ def test_v2_domain_on_real_inputs(tmp_path: Path, period: str) -> None:
     NEMOWorkflow.from_context(ctx, processor, str(domain_dir), FakeBackend()).run()  # includes the mask check
 
     assert counts(domain_dir / "domain_cfg.nc") == EXPECTED[period]
+    if period == "eocene":
+        with xr.open_dataset(domain_dir / "domain_cfg.nc") as domain:
+            ocean = domain["top_level"].squeeze().values > 0
+            lon, lat = domain["glamt"].squeeze().values, domain["gphit"].squeeze().values
+        basins = EOCENE["v2.2"].basins
+        filled = fill_basins(ocean, lon, lat, basins["seeds"], basins["cuts"])
+        assert {basin: int(mask.sum()) for basin, mask in filled.items()} == EOCENE_BASINS

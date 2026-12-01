@@ -15,12 +15,17 @@ Unreleased
 Added
 ~~~~~
 
+- Eocene ocean basins in ``subbasins.nc`` (``data_version: v2.2``): ``fill_basins`` fills each basin from a seed
+  point on the ocean mask, across no cut line, with cells connected through their sides as in the geography rules.
+  A bathymetry processor declares the seeds and the cut lines in ``basins``; ``EoceneBathymetryV22`` cuts the Drake
+  Passage, the Central American Seaway, south of Africa, the Tethys, the Tasmanian Gateway, between Asia and
+  Australia, the Nordic Seas and the Turgai Strait. The present-day polygons are unchanged (#?).
 - ``data_version: v2.2``, with CDO 2.6.x: v2.1 with rule 5 of the geography rules, overflow sills as deep as in the
   source. For each strait listed in ``overflow_sills`` of the bathymetry processor (a point in each basin and a box),
   the deepest route between the two points is found on the source and on the target bathymetry (widest-path search
   over cell sides, ``deepest_route``); while the target route is shallower, the shallower cell of its shallowest side
   is deepened to the source sill (``preserve_sills``). Depths only, never the mask. ``PresentDayBathymetryV22`` lists
-  the Denmark Strait, the Greenland-Scotland Ridge and Davis Strait; the Eocene uses the v2.1 processor. ``ecefast
+  the Denmark Strait, the Greenland-Scotland Ridge and Davis Strait; the Eocene domain is that of v2.1. ``ecefast
   <period> plot`` writes the sill depth of each listed strait to ``summary.yml`` (#?).
 - ``scripts/patch_nemo_restart.py`` also handles a cell that has water in both domains and is thicker in the new one
   (the partial bottom cell of a column deepened by v2.2): its tracers stay, its budget reference (``e3t_ini``,
@@ -391,13 +396,18 @@ Removed
 Output
 ~~~~~~
 
+- ``nemo/domain/PALEORCA2/subbasins.nc`` of the Eocene tree, with ``data_version: v2.2``: Atlantic, Pacific, Indian
+  and Indo-Pacific masks (``atlmsk``, ``pacmsk``, ``indmsk``, ``indpacmsk``) next to ``glomsk``, as in the
+  present-day file, instead of ``glomsk`` only. On the v2.2 Eocene domain: 3602 Atlantic, 9132 Pacific and 3374
+  Indian cells; the 909 cells of the Arctic, cut from the Atlantic at the Nordic Seas and from the Tethys at the
+  Turgai Strait, are in ``glomsk`` only. ``EoceneBathymetryV22``, which makes the v2.1 domain (#?).
 - ``nemo/domain/PALEORCA2/domain_cfg.nc`` of the present-day tree, with ``data_version: v2.2``: six columns deeper than
   in v2.1 (``bathy_metry`` and the ``e3*_0`` of their bottom cell and its faces); ``bottom_level``, the land-sea mask,
   ``maskutil.nc``, ``subbasins.nc`` and ``section_ijglobal.diadct`` do not change: the partial bottom cell of each
   column gets thicker (e.g. the 20th level of (152, 122): 39 -> 170 m). On the v2.1 bathymetry of ECE4-DATA-4.1.11
   (ORCA2 source): Denmark Strait (152, 122) 469 -> 600 m and (152, 121) 591 -> 600 m, Greenland-Scotland Ridge (147,
   128) 742 -> 800 m and (147, 129) 755 -> 800 m, Davis Strait (158, 108) 523 -> 585 m and (157, 108) 527 -> 585 m
-  (0-based ``(j, i)``). The Eocene data is that of v2.1 (#?).
+  (0-based ``(j, i)``). The Eocene domain is that of v2.1 (#?).
 - ``nemo/domain/PALEORCA2/domain_cfg.nc`` of the present-day tree, with ``data_version: v2.1``: three columns
   differ from v2 (``bottom_level``, ``bathy_metry`` and the ``e3*_0`` thicknesses of the columns and their faces).
   The corner cell behind Gibraltar (2W, 37.2N) goes from 3 levels / 30 m to 23 levels / 1437 m, the one behind
